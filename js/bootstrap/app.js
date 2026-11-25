@@ -12319,6 +12319,10 @@ runtimeMenuProviderBlock,
 layoutProviderBlock]));
 }
 
+function resoniteProjectTargetFramework(useWindowsForms = false) {
+  return useWindowsForms ? "net11.0-windows" : "net11.0";
+}
+
 function generateProjectFile() {
   requireGeneratedGuidance();
   const settings = currentFlattenedNodes()
@@ -12429,10 +12433,7 @@ function generateProjectFile() {
           escapeXml(reference.include);
         const hintPath =
           escapeXml(reference.hintPath);
-        const privateValue =
-          reference.private
-            ? window.RMLI18n.t("ui.auto.2bafb66af5d9")
-            : window.RMLI18n.t("ui.text.97cdbdc7feff");
+        const privateValue = String(reference.private);
 
         if (!hintPath) {
           return `    <Reference Include="${include}" />`;
@@ -12544,10 +12545,7 @@ function generateProjectFile() {
     graphRequirements.allowUnsafeBlocks === true;
   const useWindowsForms =
     graphRequirements.useWindowsForms === true;
-  const targetFramework =
-    useWindowsForms
-      ? "net10.0-windows"
-      : "net10.0";
+  const targetFramework = resoniteProjectTargetFramework(useWindowsForms);
   const projectGuidance =
     state.metadata.includeGuide === true
       ? window.RMLGuidance.text("configuration", "projectTarget")
@@ -12693,10 +12691,7 @@ function generateAuxiliaryProjectFile(
         const hintPath = escapeXml(
           reference.hintPath
         );
-        const privateValue =
-          reference.private
-            ? window.RMLI18n.t("ui.auto.2bafb66af5d9")
-            : window.RMLI18n.t("ui.text.97cdbdc7feff");
+        const privateValue = String(reference.private);
 
         return hintPath
           ? `    <Reference Include="${include}">
@@ -12771,10 +12766,7 @@ function generateAuxiliaryProjectFile(
 
   const useWindowsForms =
     requirements.useWindowsForms === true;
-  const targetFramework =
-    useWindowsForms
-      ? "net10.0-windows"
-      : "net10.0";
+  const targetFramework = resoniteProjectTargetFramework(useWindowsForms);
 
   return globalThis.RMLCodeTemplates.text("configuration", "source_010", [targetFramework,
 requirements.allowUnsafeBlocks === true
@@ -41164,6 +41156,9 @@ function generatedProjectDescriptors(
         : "",
       label: `${baseName} · Main mod`,
       assemblyName: baseName,
+      targetFramework: resoniteProjectTargetFramework(
+        getTypedNodeGraphContribution()?.requirements?.useWindowsForms === true
+      ),
       version:
         projectVersionMetadata().version,
       deployDirectory: "rml_mods",
@@ -41196,6 +41191,9 @@ function generatedProjectDescriptors(
             project.name ||
             `Library-${index + 1}`
           ),
+        targetFramework: resoniteProjectTargetFramework(
+          project.requirements?.useWindowsForms === true
+        ),
         version:
           projectVersionMetadata().version,
         deployDirectory:
@@ -43077,7 +43075,7 @@ function compiledBrowserOutputFiles(
     );
     const target = [
       project?.folder || "",
-      "bin/Release/net10.0",
+      `bin/Release/${project?.targetFramework || resoniteProjectTargetFramework()}`,
       `${assemblyName}.dll`
     ].filter(Boolean).join("/");
 
@@ -46102,7 +46100,7 @@ async function ensureInformationDialogLoaded() {
   }
 
   informationTemplateLoadPromise = loadLazyHtmlTemplate(
-    "../../templates/help_template.html?v=1.24.40-saved-reaction-events"
+    "../../templates/help_template.html?v=1.24.40-saved-reaction-events&compiler-target=11"
   )
     .then(markup => {
       const host = document.getElementById("lazy-dialog-host") || document.body;

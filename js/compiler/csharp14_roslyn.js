@@ -27,7 +27,7 @@
     compiler: {
       label: window.RMLI18n.t("ui.literal.141c18e0da13"),
       url: new URL(
-        "../workers/compiler_worker.js?v=6-reference-transaction",
+        "../workers/compiler_worker.js?v=7-net11-reference-pack",
         document.currentScript?.src || window.location.href
       ).href,
       name: "rml-csharp14-compiler",
@@ -380,11 +380,11 @@
     "RMLCSharp14Roslyn",
     {
       value: Object.freeze({
-        version: 13,
-        name: "Roslyn C# 14 isolated browser compiler (.NET 9 host, .NET 10 target)",
+        version: 14,
+        name: "Roslyn C# 14 isolated browser compiler (.NET 9 host, .NET 11 target)",
         languageVersion: LANGUAGE_VERSION,
         assembly: ASSEMBLY,
-        runtime: "split-dotnet9-browser-wasm-workers-net10-target",
+        runtime: "split-dotnet9-browser-wasm-workers-net11-target",
         ensureReady,
         parse,
         validate,
@@ -402,7 +402,7 @@
           offline: true,
           isolatedWorker: true,
           isolatedLiveDiagnostics: true,
-          targetFramework: "net10.0"
+          targetFramework: "net11.0"
         })
       }),
       configurable: true,

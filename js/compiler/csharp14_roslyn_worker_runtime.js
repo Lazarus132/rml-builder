@@ -15,7 +15,7 @@
     self.location.href
   ).href;
   const REFERENCE_PACK_URL = new URL(
-    "../../assets/compiler/compiler_references-v730.pack",
+    "../../assets/compiler/compiler_references-net11.0.0.pack",
     self.location.href
   ).href;
   const REFERENCE_PACK_MAGIC = "RMLREFS1";
@@ -250,7 +250,7 @@
         );
         if (!response.ok) {
           throw new Error(
-            `The bundled .NET 10 target reference pack could not be loaded (${response.status}).`
+            `The bundled .NET 11 target reference pack could not be loaded (${response.status}).`
           );
         }
 
@@ -259,7 +259,7 @@
         );
         if (bytes.length < 12) {
           throw new Error(
-            "The bundled .NET 10 target reference pack is truncated."
+            "The bundled .NET 11 target reference pack is truncated."
           );
         }
         const magic = new TextDecoder(
@@ -267,7 +267,7 @@
         ).decode(bytes.subarray(0, 8));
         if (magic !== REFERENCE_PACK_MAGIC) {
           throw new Error(
-            "The bundled .NET 10 target reference pack has an invalid header."
+            "The bundled .NET 11 target reference pack has an invalid header."
           );
         }
 
@@ -282,7 +282,7 @@
           12 + manifestLength;
         if (contentOffset > bytes.length) {
           throw new Error(
-            "The bundled .NET 10 target reference manifest is truncated."
+            "The bundled .NET 11 target reference manifest is truncated."
           );
         }
         const manifest = JSON.parse(
@@ -295,7 +295,7 @@
         );
         if (!Array.isArray(manifest)) {
           throw new Error(
-            "The bundled .NET 10 target reference manifest is invalid."
+            "The bundled .NET 11 target reference manifest is invalid."
           );
         }
 
@@ -514,13 +514,13 @@
           end > pack.bytes.length
         ) {
           throw new Error(
-            "The bundled .NET 10 target reference pack contains an invalid entry."
+            "The bundled .NET 11 target reference pack contains an invalid entry."
           );
         }
         add(
           entry.name,
           pack.bytes.subarray(start, end),
-          "bundled-net10"
+          "bundled-net11"
         );
         if (completed % 8 === 0) {
           await yieldToBrowser();
@@ -837,13 +837,13 @@
     "RMLCSharp14Roslyn",
     {
       value: Object.freeze({
-        version: 10,
-        name: "Roslyn C# 14 browser compiler (.NET 9 host, .NET 10 target)",
+        version: 11,
+        name: "Roslyn C# 14 browser compiler (.NET 9 host, .NET 11 target)",
         languageVersion:
           LANGUAGE_VERSION,
         assembly: ASSEMBLY,
         runtime:
-          "bundled-dotnet9-browser-wasm-worker-runtime-net10-target",
+          "bundled-dotnet9-browser-wasm-worker-runtime-net11-target",
         ensureReady,
         parse,
         validate,
@@ -856,7 +856,7 @@
           binaryCompilation: true,
           portablePdb: false,
           offline: true,
-          targetFramework: "net10.0"
+          targetFramework: "net11.0"
         })
       }),
       configurable: true,

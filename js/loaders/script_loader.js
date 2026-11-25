@@ -153,14 +153,14 @@
     "code-templates": Object.freeze({
       dependencies: Object.freeze([]),
       files: Object.freeze([Object.freeze({
-        url: "../core/code_templates.js?v=797-readable-visual-functions-node-index&outline-optional=1",
+        url: "../core/code_templates.js?v=797-readable-visual-functions-node-index&outline-optional=1&compiler-target=11",
         ready: () => window.RMLCodeTemplates?.version === 797
       })])
     }),
     guidance: Object.freeze({
       dependencies: Object.freeze([]),
       files: Object.freeze([Object.freeze({
-        url: "../core/guidance.js?v=793&outline-optional=1",
+        url: "../core/guidance.js?v=793&outline-optional=1&compiler-target=11",
         ready: () => window.RMLGuidance?.version === 793
       })])
     }),
@@ -168,7 +168,7 @@
       dependencies: Object.freeze([]),
       files: Object.freeze([
         Object.freeze({
-          url: "../compiler/csharp14_roslyn.js?v=15-reference-transaction",
+          url: "../compiler/csharp14_roslyn.js?v=16-net11-reference-pack",
           ready: () =>
             typeof window.RMLCSharp14Roslyn?.validate === "function"
         }),

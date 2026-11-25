@@ -7,7 +7,7 @@
   const base = new URL("../../assets/data/code-templates/",
     root.document?.currentScript?.src || root.location.href);
   const staticPayloadBundleUrl = new URL(
-    "static_file_payloads.js?v=797",
+    "static_file_payloads.js?v=797&compiler-target=11",
     scriptBase
   );
   const sizes = Object.freeze({ configuration: 15, runtime: 7, nodes: 29, api: 1 });
