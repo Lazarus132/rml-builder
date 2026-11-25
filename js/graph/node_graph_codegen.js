@@ -12589,7 +12589,13 @@ function graphCsMethodToken(
 function synchronizeGraphForCodegen(
     request = {}
   ) {
-    if (activeInteraction) {
+    const liveHost =
+      typeof graphHostInitialized !== "undefined" &&
+      graphHostInitialized &&
+      bridge === window.RMLBuilderBridge &&
+      typeof bridge?.getExtensionStateReference === "function";
+    if (activeInteraction ||
+        (liveHost && graphAcceptedDocumentRevision > graphPersistedDocumentRevision)) {
       return;
     }
 
@@ -12597,16 +12603,15 @@ function synchronizeGraphForCodegen(
       request.state?.extensions?.[
         EXTENSION_NAME
       ];
+    // The live editor writes changes through the bridge's actual extension
+    // object. Codegen request snapshots are detached copies of that object.
     const incoming =
-      requestedGraph &&
-      typeof requestedGraph === "object"
-        ? requestedGraph
-        : bridge
-            ?.getExtensionStateReference
-            ?.(EXTENSION_NAME) ||
-          bridge?.getExtensionState?.(
-            EXTENSION_NAME
-          );
+      liveHost
+        ? bridge.getExtensionStateReference(EXTENSION_NAME)
+        : requestedGraph && typeof requestedGraph === "object"
+          ? requestedGraph
+          : bridge?.getExtensionStateReference?.(EXTENSION_NAME) ||
+            bridge?.getExtensionState?.(EXTENSION_NAME);
 
     if (
       !incoming ||

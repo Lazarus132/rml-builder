@@ -4899,8 +4899,7 @@ function cancelCustomCSharpSourceGraphSynchronization(
     ownerOrId = null
   ) {
     let cancelled = false;
-    for (const [owner, timer] of
-      customCSharpSourceSyncPending) {
+    for (const owner of customCSharpSourceSyncPending) {
       if (
         ownerOrId &&
         owner !== ownerOrId &&

@@ -1702,6 +1702,31 @@ function whenGraphViewReady() {
     return graphViewPreparation?.promise || Promise.resolve(false);
   }
 
+async function prepareCurrentGraphView(preparation) {
+    const ready = await prepareGraphView(preparation);
+    if (ready || graphViewPreparation !== preparation ||
+        preparation.controller.signal.aborted ||
+        preparation.projectEpoch !== builderProjectEpoch ||
+        preparation.root !== dom.root || !preparation.root.isConnected ||
+        preparation.viewport !== dom.viewport ||
+        !runtimeGraphViewActive || graph?.active !== true ||
+        savedPresentationPage() !== "runtime-graph" ||
+        (preparation.graph === graph && preparation.nodes === graph.nodes)) {
+      return ready;
+    }
+
+    // Background code generation can install a fresh graph while the first
+    // paint is pending. Rebuild the visible view with those graph references.
+    const initialViewport = graphInitialViewportRequest;
+    if (initialViewport?.graph === preparation.graph &&
+        initialViewport.nodes === preparation.nodes &&
+        initialViewport.projectEpoch === preparation.projectEpoch) {
+      requestInitialGraphViewport(initialViewport.callback);
+    }
+    activateGraphMode();
+    return graphViewPreparation !== preparation && await whenGraphViewReady();
+  }
+
 let graphTransitionWorkSession = 0;
 let graphTransitionWorkTarget = "";
 let graphTransitionWorkCompletionSession = 0;
@@ -12013,7 +12038,10 @@ function flushGraphViewPersistence(
 
 function flushActiveGraphDocumentPersistenceBeforeTransition() {
 
-    if (flushGraphViewPersistence(true)) {
+    if (
+      flushGraphViewPersistence(true) ||
+      persistPaletteDroppedGraphNode(currentPaletteDropBatch())
+    ) {
       return true;
     }
     recordActiveGraphPresentationViewState();
@@ -21047,32 +21075,44 @@ function copyPaletteDroppedOwnedGraph(
 
   }
 
-function persistPaletteDroppedGraphNode(
-    node,
-    acceptedMutation
-  ) {
-    acceptedMutation =
+const paletteDropBatches = new WeakMap();
+
+function currentPaletteDropBatch() {
+    const batch = paletteDropBatches.get(graph.nodes);
+    return batch?.graph === graph &&
+      batch.projectEpoch === builderProjectEpoch &&
+      (!batch.target || batch.target === persistedGraphViewTarget())
+      ? batch
+      : null;
+  }
+
+function persistPaletteDroppedGraphNode(batch) {
+    if (!batch || batch !== currentPaletteDropBatch()) {
+      return false;
+    }
+    const acceptedMutation =
       normalizeAcceptedGraphDocumentMutation(
-        acceptedMutation,
+        batch.acceptedMutation,
         "topology"
       );
+    const target = persistedGraphViewTarget();
     if (
       !acceptedMutation ||
-      acceptedMutation.documentRevision !==
-        graphAcceptedDocumentRevision
+      acceptedMutation.documentRevision !== graphAcceptedDocumentRevision ||
+      !Array.isArray(target?.nodes) ||
+      typeof bridge?.persist !== "function"
     ) {
       return false;
     }
-    const target = persistedGraphViewTarget();
-    if (!target || !Array.isArray(target.nodes)) {
-      return false;
+    const liveNodes = new Set(graph.nodes);
+    const persistedIds = new Set(target.nodes.map(node => node.id));
+    for (const node of batch.nodes) {
+      if (liveNodes.has(node) && !persistedIds.has(node.id)) {
+        target.nodes.push(nodeGraphClone(node));
+        persistedIds.add(node.id);
+        copyPaletteDroppedOwnedGraph(target, node);
+      }
     }
-    const persistedNode = nodeGraphClone(node);
-    target.nodes.push(persistedNode);
-    copyPaletteDroppedOwnedGraph(
-      target,
-      node
-    );
 
     graphCodegenRevision = Math.max(
       graphCodegenRevision,
@@ -21102,7 +21142,9 @@ function persistPaletteDroppedGraphNode(
         0.9
       )
     };
-    target.selectedNodeId = node.id;
+    target.selectedNodeId = graph.nodes.some(
+      node => node.id === graph.selectedNodeId
+    ) ? graph.selectedNodeId : null;
     delete target.selectedNodeIds;
     target.selectedConnectionId = null;
     target.selectedWirePoint = null;
@@ -21114,9 +21156,6 @@ function persistPaletteDroppedGraphNode(
     );
     typedGraphCodegenCacheKey = "";
     typedGraphCodegenCache = null;
-    if (typeof bridge?.persist !== "function") {
-      return false;
-    }
     try {
       bridge.persist();
     } catch (error) {
@@ -21126,6 +21165,7 @@ function persistPaletteDroppedGraphNode(
       );
       throw error;
     }
+    paletteDropBatches.delete(graph.nodes);
     acknowledgeGraphDocumentRevision(
       acceptedMutation.documentRevision,
       acceptedMutation.projectEpoch
@@ -21148,16 +21188,27 @@ function persistPaletteDroppedGraphNode(
 function schedulePaletteDroppedGraphCommit(
     node
   ) {
-    const projectEpoch = builderProjectEpoch;
-    const requestedGraph = graph;
-    const requestedNodes = graph.nodes;
     const acceptedMutation =
       acceptGraphDocumentMutation({
         mutationClass: "topology",
         analysisChanged: false,
         contentChanged: true
       });
+    if (!acceptedMutation) return;
+    const batch = currentPaletteDropBatch() || {
+      graph,
+      projectEpoch: builderProjectEpoch,
+      target: persistedGraphViewTarget(),
+      nodes: new Set()
+    };
+    batch.acceptedMutation = acceptedMutation;
+    batch.nodes.add(node);
+    paletteDropBatches.set(graph.nodes, batch);
     bridge?.markGeneratedOutputPending?.();
+    const isCurrent = () =>
+      currentPaletteDropBatch() === batch &&
+      batch.acceptedMutation === acceptedMutation &&
+      acceptedMutation.documentRevision === graphAcceptedDocumentRevision;
     const afterPaint = callback => {
       if (document.visibilityState === "hidden") {
         window.RMLScheduleTask(callback);
@@ -21166,32 +21217,11 @@ function schedulePaletteDroppedGraphCommit(
       }
     };
     afterPaint(() => {
-      if (
-        projectEpoch !== builderProjectEpoch ||
-        graph !== requestedGraph ||
-        graph.nodes !== requestedNodes ||
-        acceptedMutation?.documentRevision !==
-          graphAcceptedDocumentRevision ||
-        !requestedNodes.includes(node)
-      ) {
-        return;
-      }
+      if (!isCurrent()) return;
       refreshGraphPaletteConfigurationAvailability();
       afterPaint(() => {
-        if (
-          projectEpoch !== builderProjectEpoch ||
-          graph !== requestedGraph ||
-          graph.nodes !== requestedNodes ||
-          acceptedMutation?.documentRevision !==
-            graphAcceptedDocumentRevision ||
-          !requestedNodes.includes(node)
-        ) {
-          return;
-        }
-        persistPaletteDroppedGraphNode(
-          node,
-          acceptedMutation
-        );
+        if (!isCurrent()) return;
+        persistPaletteDroppedGraphNode(batch);
         refreshVisibleInspectorActionControls();
         refreshVisibleApiCompositeInspectorSaveActions();
         refreshVisibleSavedApiCompositeUpdateActions();
@@ -23543,6 +23573,7 @@ function renderGraphCanvas() {
               retainedScene,
               true
             );
+            synchronizeGraphGpuNodeExclusions();
             replacement.setPreview?.(
               retainedPreview
             );
@@ -23722,7 +23753,7 @@ function renderGraphCanvas() {
         event.preventDefault()
     );
 
-    preparation.promise = prepareGraphView(preparation);
+    preparation.promise = prepareCurrentGraphView(preparation);
 
     if (dom.itemCount) {
       dom.itemCount.textContent =
@@ -31608,6 +31639,7 @@ function populateGraphNodeHost(
     graphNodeVirtualizationSignature =
       renderedGraphNodeSignature(nodes);
     recordGraphNodeVirtualizationAnchor();
+    synchronizeGraphGpuNodeExclusions();
 
     if (graphViewPreparing()) {
       graphViewPreparation.geometryDirty = true;
@@ -31774,6 +31806,7 @@ async function populateGraphNodeHostForPreparation(
     graphNodeVirtualizationSignature =
       renderedGraphNodeSignature(nodes);
     recordGraphNodeVirtualizationAnchor();
+    synchronizeGraphGpuNodeExclusions();
     preparation.geometryDirty = true;
     if (nodes.length === 0) {
       updateGraphPreparationStatus(
@@ -34131,10 +34164,14 @@ function gpuOverviewNodeRecords() {
   }
 
 function synchronizeGraphGpuNodeExclusions() {
-
-    graphHybridRenderer?.setNodeExclusions?.(
-      []
-    );
+    if (!graphHybridRenderer?.setNodeExclusions) return;
+    const mountedNodeIds = new Set();
+    for (const { dataset } of dom.nodesHost?.children || []) {
+      if (dataset?.graphNodeId) {
+        mountedNodeIds.add(dataset.graphNodeId);
+      }
+    }
+    graphHybridRenderer.setNodeExclusions(mountedNodeIds);
   }
 
 function synchronizeGpuOverviewNodes() {

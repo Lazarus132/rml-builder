@@ -2,7 +2,7 @@
   "use strict";
 
   const NODE_GRAPH_RELEASE_ID =
-    "1.24.92-progress-liveness-no-total-limit";
+    "1.25.00-canonical-type-reconciliation-startup-recovery";
 
   if (
     window.RMLTypedNodeGraphGenerator?.moduleId ===
@@ -22,13 +22,13 @@
   }
 
   const workerFiles = [
-    "../core/code_templates.js?v=797-readable-visual-functions-node-index",
-    "../core/guidance.js?v=793",
-    "../core/csharp_contracts.js?v=1.24.92-progress-liveness-no-total-limit",
-    "node_graph_registry.js?v=1.24.92-progress-liveness-no-total-limit",
-    "../catalog/csharp_nodes.js?v=1.24.92-progress-liveness-no-total-limit",
-    "node_graph_type_migration.js?v=1.24.40-all-ports-fix2&type-migration=2&portable-types=1",
-    "node_graph_codegen.js?v=1.24.92-progress-liveness-no-total-limit"
+    "../core/code_templates.js?v=797-readable-visual-functions-node-index&outline-optional=1",
+    "../core/guidance.js?v=793&outline-optional=1",
+    "../core/csharp_contracts.js?v=1.25.00-canonical-type-reconciliation-startup-recovery",
+    "node_graph_registry.js?v=1.25.00-canonical-type-reconciliation-startup-recovery",
+    "../catalog/csharp_nodes.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&i18n-rev=1",
+    "node_graph_type_migration.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&type-migration=3&portable-types=2",
+    "node_graph_codegen.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&outline-optional=1"
   ];
 
   if (
@@ -85,7 +85,7 @@
     const link = document.createElement("link");
     link.rel = "stylesheet";
     link.href = new URL(
-      "../../styles/features/styles.runtime-graph.css?v=1.24.92-progress-liveness-no-total-limit",
+      "../../styles/features/styles.runtime-graph.css?v=1.25.00-canonical-type-reconciliation-startup-recovery",
       scriptUrl
     ).href;
     link.dataset.rmlStyleBundle = "runtime-graph";
@@ -100,28 +100,28 @@
     document.head.appendChild(link);
   });
   const files = [
-    ...(window.RMLCodeTemplates ? [] : ["../core/code_templates.js?v=797-readable-visual-functions-node-index"]),
-    ...(window.RMLGuidance ? [] : ["../core/guidance.js?v=793"]),
-    ...(window.RMLCSharpContracts ? [] : ["../core/csharp_contracts.js?v=1.24.92-progress-liveness-no-total-limit"]),
+    ...(window.RMLCodeTemplates ? [] : ["../core/code_templates.js?v=797-readable-visual-functions-node-index&outline-optional=1"]),
+    ...(window.RMLGuidance ? [] : ["../core/guidance.js?v=793&outline-optional=1"]),
+    ...(window.RMLCSharpContracts ? [] : ["../core/csharp_contracts.js?v=1.25.00-canonical-type-reconciliation-startup-recovery"]),
     ...(
       window.RMLClassStyles
         ? []
         : [
-            "../loaders/style_loader.js?v=1.24.92-progress-liveness-no-total-limit"
+            "../loaders/style_loader.js?v=1.25.00-canonical-type-reconciliation-startup-recovery"
           ]
     ),
-    "node_graph_registry.js?v=1.24.92-progress-liveness-no-total-limit",
-    "../catalog/csharp_nodes.js?v=1.24.92-progress-liveness-no-total-limit",
-    "node_graph_type_migration.js?v=1.24.40-all-ports-fix2&type-migration=2&portable-types=1",
-    "node_graph_codegen.js?v=1.24.92-progress-liveness-no-total-limit",
-    "runtime_bridge.js?v=1.24.92-progress-liveness-no-total-limit&status-runtime=4",
-    "../workers/saved_api_composite_compare_worker.js?v=1.24.92-progress-liveness-no-total-limit",
-    "node_graph_composites.js?v=1.24.92-progress-liveness-no-total-limit",
-    "node_graph_custom_csharp.js?v=1.24.92-progress-liveness-no-total-limit&worker-null-fallback=3",
+    "node_graph_registry.js?v=1.25.00-canonical-type-reconciliation-startup-recovery",
+    "../catalog/csharp_nodes.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&i18n-rev=1",
+    "node_graph_type_migration.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&type-migration=3&portable-types=2",
+    "node_graph_codegen.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&outline-optional=1",
+    "runtime_bridge.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&status-runtime=4",
+    "../workers/saved_api_composite_compare_worker.js?v=1.25.00-canonical-type-reconciliation-startup-recovery",
+    "node_graph_composites.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&i18n-rev=2",
+    "node_graph_custom_csharp.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&worker-null-fallback=3&i18n-rev=2",
     "node_graph_guided.js?v=1-physical-modules-v748",
-    "node_graph_view.js?v=1.24.92-progress-liveness-no-total-limit&status-readiness=5&schema=4",
-    "graph_gpu_renderer.js?v=1.24.92-progress-liveness-no-total-limit",
-    "node_graph_bootstrap.js?v=1.24.92-progress-liveness-no-total-limit&type-migration=1&portable-types=1&specializations=1"
+    "node_graph_view.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&status-readiness=5&schema=4&i18n-rev=2&outline-optional=1",
+    "graph_gpu_renderer.js?v=1.25.00-canonical-type-reconciliation-startup-recovery",
+    "node_graph_bootstrap.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&type-migration=1&portable-types=1&specializations=1"
   ];
 
   const ready = files.reduce(

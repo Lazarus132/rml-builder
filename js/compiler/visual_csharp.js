@@ -5170,7 +5170,7 @@ internal static class EarlyHarmonyPatches
     value: Object.freeze({
       version: VERSION,
       representation: "verified-scanner-catalog-first-recursive-semantic-minimizer-plus-exact-roslyn-fallback",
-      targetFramework: "net11.0",
+      targetFramework: "net10.0",
       languageVersion: "14.0",
       grammarValidator: "bundled-dotnet10-roslyn-webassembly",
       grammarImportFailClosed: true,

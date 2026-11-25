@@ -3,7 +3,7 @@
 self.window = self;
 
 importScripts(
-  "../compiler/csharp14_roslyn_worker_runtime.js?v=14-net11-reference-pack"
+  "../compiler/csharp14_roslyn_worker_runtime.js?v=13-reference-transaction&compiler-target=11-r2"
 );
 
 function errorPayload(error) {

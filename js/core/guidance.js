@@ -49,7 +49,7 @@
           return install(name, payloads.guidance?.[name]);
         }
         controller = new AbortController();
-        const response = await fetch(new URL(`${name}.json?v=793&compiler-target=11`, base), { signal: controller.signal });
+        const response = await fetch(new URL(`${name}.json?v=793`, base), { signal: controller.signal });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return install(name, await response.json());
       } catch (error) {

@@ -837,7 +837,7 @@
     "RMLCSharp14Roslyn",
     {
       value: Object.freeze({
-        version: 11,
+        version: 10,
         name: "Roslyn C# 14 browser compiler (.NET 9 host, .NET 11 target)",
         languageVersion:
           LANGUAGE_VERSION,

@@ -17,6 +17,6 @@
     "noGraphSynchronization": "        // No Runtime Graph synchronization required.",
     "noReactions": "        // No automatic runtime reactions are configured.\n",
     "classSummary": "/// <summary>\n/// {0}\n/// </summary>",
-    "projectTarget": "  <!--\n    The target framework matches current .NET 11 builds of Resonite.\n    Older targets require matching older Resonite and RML assemblies.\n  -->\n"
+    "projectTarget": "  <!--\n    Current Resonite and RML 4.2/5.x use net10.0.\n    Older targets require matching older Resonite and RML assemblies.\n  -->\n"
   }
 }

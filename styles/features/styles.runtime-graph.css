@@ -1827,8 +1827,12 @@ button.rml-graph-navigation-level:disabled {
 .rml-graph-node:hover .rml-graph-node-resize-handle,
 .rml-graph-node.selected .rml-graph-node-resize-handle,
 .rml-graph-node.resizing .rml-graph-node-resize-handle {
-  opacity: 1;
   pointer-events: auto;
+}
+
+.rml-graph-node-resize-handle:hover,
+.rml-graph-node.resizing .rml-graph-node-resize-handle {
+  opacity: 1;
 }
 
 .rml-graph-node-resize-handle.width {
