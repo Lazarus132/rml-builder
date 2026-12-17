@@ -251,6 +251,12 @@ const graphSocketElementCache = new Map();
 const graphSvgWirePathCache = new Map();
 
 const graphSvgWirePointCache = new Map();
+let graphSvgWirePointCacheSurface = null;
+
+function invalidateGraphSvgWirePointCache() {
+    graphSvgWirePointCache.clear();
+    graphSvgWirePointCacheSurface = null;
+  }
 
 let graphNodeDefinitionCache = new WeakMap();
 
@@ -320,7 +326,7 @@ function resetGraphRenderCaches({
     graphForcedNodeIds.clear();
     graphSocketElementCache.clear();
     graphSvgWirePathCache.clear();
-    graphSvgWirePointCache.clear();
+    invalidateGraphSvgWirePointCache();
     graphNodeVirtualizationSignature = "";
     graphNodeVirtualizationAnchor = null;
     graphGpuOverviewMode = false;
@@ -3773,7 +3779,7 @@ function reconcileApiCompositeBoundaryTree(
       graphNodeGeometryCache.clear();
       graphSocketElementCache.clear();
       graphSvgWirePathCache.clear();
-      graphSvgWirePointCache.clear();
+      invalidateGraphSvgWirePointCache();
       currentAnalysis = null;
       window.RMLResetGraphBoundaryTopologyCaches?.();
     }
@@ -4434,7 +4440,7 @@ function restoreApiCompositeBoundaryMutationState(
     graphNodeGeometryCache.clear();
     graphSocketElementCache.clear();
     graphSvgWirePathCache.clear();
-    graphSvgWirePointCache.clear();
+    invalidateGraphSvgWirePointCache();
     currentAnalysis = null;
     window.RMLResetGraphBoundaryTopologyCaches?.();
   }

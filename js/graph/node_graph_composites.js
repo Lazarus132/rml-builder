@@ -6967,7 +6967,7 @@ function applyApiCompositeBoundaries(
     graphNodeGeometryCache.clear();
     graphSocketElementCache.clear();
     graphSvgWirePathCache.clear();
-    graphSvgWirePointCache.clear();
+    invalidateGraphSvgWirePointCache();
     currentAnalysis = null;
     window.RMLResetGraphBoundaryTopologyCaches?.();
   }

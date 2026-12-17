@@ -780,7 +780,7 @@ function enforceGraphSvgSafety() {
     graphHybridRenderer?.clearScene?.();
     graphSocketElementCache.clear();
     graphSvgWirePathCache.clear();
-    graphSvgWirePointCache.clear();
+    invalidateGraphSvgWirePointCache();
     graphNodeVirtualizationSignature = "";
     runtimeGraphPresentationPending = false;
     updatePackButton();
@@ -1097,7 +1097,7 @@ function resetGraphPreparationForRetry(
     dom.wires?.replaceChildren();
     graphSocketElementCache.clear();
     graphSvgWirePathCache.clear();
-    graphSvgWirePointCache.clear();
+    invalidateGraphSvgWirePointCache();
     graphNodeVirtualizationSignature = "";
     graphNodeVirtualizationAnchor = null;
     invalidateGraphGpuNodeRecord();
@@ -3338,10 +3338,6 @@ function captureGraphPresentationBeforeCacheReset(
           new Map(
             graphSvgWirePathCache
           ),
-        svgWirePoints:
-          new Map(
-            graphSvgWirePointCache
-          ),
         nodeVirtualizationSignature:
           graphNodeVirtualizationSignature,
         nodeVirtualizationAnchor:
@@ -3440,10 +3436,6 @@ function captureGraphPresentationBeforeCacheReset(
           graphWireHandleSource,
         wireHandleSourceLength:
           graphWireHandleSourceLength,
-        wireHandleCells:
-          new Map(
-            graphWireHandleCells
-          ),
         wireHandleRecords:
           new Map(
             graphWireHandleRecords
@@ -3553,10 +3545,7 @@ function restoreGraphPresentationCacheState(
       graphSvgWirePathCache,
       cache.svgWirePaths
     );
-    replaceGraphPresentationMap(
-      graphSvgWirePointCache,
-      cache.svgWirePoints
-    );
+    invalidateGraphSvgWirePointCache();
     graphNodeVirtualizationSignature =
       cache.nodeVirtualizationSignature;
     graphNodeVirtualizationAnchor =
@@ -3661,10 +3650,6 @@ function restoreGraphPresentationCacheState(
     graphWireHandleSourceLength =
       cache.wireHandleSourceLength;
     replaceGraphPresentationMap(
-      graphWireHandleCells,
-      cache.wireHandleCells
-    );
-    replaceGraphPresentationMap(
       graphWireHandleRecords,
       cache.wireHandleRecords
     );
@@ -3672,6 +3657,16 @@ function restoreGraphPresentationCacheState(
       graphWireHandleConnections,
       cache.wireHandleConnections
     );
+    for (const level of graphWireHandleSpatialLevels) level.clear();
+    graphWireHandleIndexedBounds = null;
+    for (const record of graphWireHandleRecords.values()) {
+      record.spatialCells = graphWireHandleSpatialKeys(record.point);
+      record.cell = record.spatialCells[0];
+      addGraphWireHandleSpatialRecord(record);
+      expandGraphWireHandleIndexedBounds(record.point);
+    }
+    graphWireHandleIndexRevision += 1;
+    invalidateGraphWireHandleFullSetCertificate();
   }
 
 function rejectGraphPresentationCacheEntry(
@@ -33424,7 +33419,7 @@ function desiredGraphWireHandles() {
       (!fallback || graphSvgWirePathCache.has(graphSvgWirePathKey(record.connection.id, 0)));
     for (const record of
       graphWireHandleSpatialRecords(bounds)) {
-      if (inside(record)) {
+      if (graphWireHandleRecords.get(record.key) === record && inside(record)) {
         result.set(record.key, record);
       }
     }
@@ -33755,7 +33750,10 @@ function synchronizeGraphWireHandles() {
     }
     cancelGraphWireHandleWork();
     invalidateGraphWireHandleFullSetCertificate();
+    ensureGraphSvgWirePointCache();
     if (!dom.wires || graphWireHandleSource !== graph?.connections) {
+      for (const element of graphSvgWirePointCache.values()) element.remove();
+      graphSvgWirePointCache.clear();
       graphGpuWireHandleKeys.clear();
       graphHoveredWireHandleKey = "";
       if (dom.viewport) {
@@ -34782,10 +34780,30 @@ function graphSvgWirePointKey(
     return `${connectionId}\u0000${pointId}`;
   }
 
+function ensureGraphSvgWirePointCache() {
+    const surface = dom.wires || null;
+    if (!surface) {
+      invalidateGraphSvgWirePointCache();
+      return;
+    }
+    if (surface === graphSvgWirePointCacheSurface) return;
+    graphSvgWirePointCache.clear();
+    for (const element of surface.querySelectorAll(".rml-graph-wire-point")) {
+      const { connectionId, pointId } = element.dataset;
+      const key = graphSvgWirePointKey(connectionId, pointId);
+      if (!connectionId || !pointId || graphSvgWirePointCache.has(key)) {
+        element.remove();
+      } else {
+        graphSvgWirePointCache.set(key, element);
+      }
+    }
+    graphSvgWirePointCacheSurface = surface;
+  }
+
 function rebuildGraphSvgWireCaches() {
     invalidateGraphWireHandleFullSetCertificate();
     graphSvgWirePathCache.clear();
-    graphSvgWirePointCache.clear();
+    invalidateGraphSvgWirePointCache();
     for (const element of
       dom.wires?.querySelectorAll(
         "[data-connection-id][data-segment-index]"
@@ -34803,18 +34821,7 @@ function rebuildGraphSvgWireCaches() {
         paths
       );
     }
-    for (const element of
-      dom.wires?.querySelectorAll(
-        ".rml-graph-wire-point[data-connection-id][data-point-id]"
-      ) || []) {
-      graphSvgWirePointCache.set(
-        graphSvgWirePointKey(
-          element.dataset.connectionId,
-          element.dataset.pointId
-        ),
-        element
-      );
-    }
+    ensureGraphSvgWirePointCache();
   }
 
 function updateGraphSvgWirePaths(
@@ -35053,6 +35060,7 @@ function updateGraphWireConnections(
       !endpointOnly ||
       materializeSvgWireCompatibility()
     ) {
+      ensureGraphSvgWirePointCache();
       for (const connectionId of ids) {
         const connection =
           graphConnectionById(
@@ -35596,7 +35604,7 @@ function renderGraphMutationDelta({
 
       graphConnectionGeometryCache.clear();
       graphSvgWirePathCache.clear();
-      graphSvgWirePointCache.clear();
+      invalidateGraphSvgWirePointCache();
       graphSocketElementCache.clear();
       graphNodeViewportSpatialDirty = true;
       graphNodeViewportSpatialDirtyNodeIds.clear();
@@ -36943,16 +36951,7 @@ function removeGraphConnectionsFromState(
         graphWireHandleConnections.get(
           connection.id
         ) || []) {
-        const cell =
-          graphWireHandleCells.get(
-            handle.cell
-          );
-        cell?.delete(handle);
-        if (cell?.size === 0) {
-          graphWireHandleCells.delete(
-            handle.cell
-          );
-        }
+        deleteGraphWireHandleSpatialRecord(handle);
         graphWireHandleRecords.delete(
           handle.key
         );
