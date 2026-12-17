@@ -152,7 +152,7 @@
     scriptUrl
   ).href;
   const apiNodesUrl = new URL(
-    "api_nodes.js?v=1.25.04-export-folder-events&factory=49&schema=4&portable-types=1&specializations=2&inherited-demand=1&i18n-rev=1&stable-contract-index=1&integrity-certificate=1&wired-generic-types=1&dynamic-type-publication=1",
+    "api_nodes.js?v=1.25.04-export-folder-events&factory=49&schema=4&portable-types=1&specializations=2&inherited-demand=1&i18n-rev=1&stable-contract-index=1&integrity-certificate=1&wired-generic-types=1&dynamic-type-publication=2",
     scriptUrl
   ).href;
 
@@ -8741,26 +8741,35 @@
           );
         }
       }
-      for (const edge of value.connections) {
-        if (!/^(?:ownerGeneric|generic)\d+$/.test(edge?.toPort)) continue;
-        const target = nodes.get(edge.toNode);
-        const targetId = String(target?.operatorId || "");
-        if (!targetId.startsWith("api.")) continue;
-        const bindings = definitions[targetId]?.apiGenericBindingParameters;
-        if (Array.isArray(bindings) && !bindings.some(binding => binding.portId === edge.toPort)) {
-          continue;
-        }
-        const source = nodes.get(edge.fromNode);
+      const rememberTypeSource = (nodeId, portId) => {
+        const source = nodes.get(nodeId);
         const sourceId = String(source?.operatorId || "");
-        if (sourceId.startsWith("api.type.") && edge.fromPort === "value") {
+        if (sourceId.startsWith("api.type.") && portId === "value") {
           result.genericTypeOperatorIds.add(sourceId);
         }
         const definition = definitions[sourceId];
         if (
           typeof definition?.apiCompileTimeTypeValue === "function" &&
-          definition.outputs?.some(port => port.id === edge.fromPort && port.type === "type")
+          definition.outputs?.some(port => port.id === portId && port.type === "type")
         ) {
           rememberGenericType(definition.apiCompileTimeTypeValue(source));
+        }
+      };
+      for (const edge of value.connections) {
+        const target = nodes.get(edge?.toNode);
+        const targetId = String(target?.operatorId || "");
+        if (targetId !== "container.apiComposite") {
+          if (!targetId.startsWith("api.") || !/^(?:ownerGeneric|generic)\d+$/.test(edge.toPort)) continue;
+          const bindings = definitions[targetId]?.apiGenericBindingParameters;
+          if (Array.isArray(bindings) && !bindings.some(binding => binding.portId === edge.toPort)) {
+            continue;
+          }
+        }
+        rememberTypeSource(edge.fromNode, edge.fromPort);
+      }
+      for (const boundary of Array.isArray(value.boundaryPorts) ? value.boundaryPorts : []) {
+        if (boundary?.direction === "output") {
+          rememberTypeSource(boundary.internalNodeId, boundary.internalPortId);
         }
       }
       for (const collection of [

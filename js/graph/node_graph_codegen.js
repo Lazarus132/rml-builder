@@ -3059,7 +3059,8 @@ function forwardedApiCompositeBoundary(
 
 function apiCompositeBoundaryPortSpecification(
     documentValue,
-    boundary
+    boundary,
+    hierarchyContext = null
   ) {
     const node = (
       Array.isArray(documentValue?.nodes)
@@ -3084,6 +3085,12 @@ function apiCompositeBoundaryPortSpecification(
           candidate.id ===
             boundary.internalPortId
         );
+      if (nestedBoundary && hierarchyContext) {
+        const definition = nodeDefinition(node, documentValue, hierarchyContext);
+        const ports = boundary.direction === "output" ? definition?.outputs : definition?.inputs;
+        const port = ports?.find(specification => specification.id === nestedBoundary.id);
+        if (port) return { ...port, apiCompositeBoundaryContract: true };
+      }
       return nestedBoundary
         ? {
             id: nestedBoundary.id,
@@ -3101,7 +3108,7 @@ function apiCompositeBoundaryPortSpecification(
         : null;
     }
 
-    const definition = nodeDefinition(node, documentValue);
+    const definition = nodeDefinition(node, documentValue, hierarchyContext);
     const definitionSpecifications =
       boundary.direction === "output"
         ? definition?.outputs || []
@@ -8171,10 +8178,102 @@ function resolveNodeDefinition(node) {
     return expandVariadicDefinition(node, definition);
   }
 
+function activeGraphGenericTypeContext() {
+    if (!apiCompositeEditor || apiCompositeRootOperation || customCSharpEditor) {
+      return null;
+    }
+    const editors = apiCompositeEditorChain(apiCompositeEditor, { outermostFirst: true });
+    const rootView = editors[0]?.mainView;
+    if (!rootView || rootView.nodes === graph.nodes) return null;
+    let context = {
+      document: { ...rootView, apiCompositeGraphs: graph.apiCompositeGraphs },
+      parentContext: null
+    };
+    for (const [index, editor] of editors.entries()) {
+      const ownerId = editor.containerNodeId;
+      const owner = context.document.nodes.find(node => node.id === ownerId);
+      const composite = context.document.apiCompositeGraphs?.[ownerId];
+      const view = editors[index + 1]?.mainView || graph;
+      if (!owner || !composite || !view) return null;
+      context = {
+        document: { ...composite, nodes: view.nodes, connections: view.connections },
+        owner,
+        parentContext: context
+      };
+    }
+    return context;
+  }
+
+function graphPortThroughComposite(context, nodeId, portId, direction) {
+    for (let depth = 0; context && depth <= API_COMPOSITE_MAX_NESTING_DEPTH; depth += 1) {
+      const documentValue = context.document;
+      const node = documentValue.nodes === graph?.nodes
+        ? findGraphNode(nodeId)
+        : documentValue.nodes?.find(candidate => candidate.id === nodeId);
+      if (!node) return null;
+      if (node.operatorId !== "container.apiComposite") {
+        return { context, node, portId };
+      }
+      const child = documentValue.apiCompositeGraphs?.[node.id];
+      const boundary = child?.boundaryPorts?.find(port =>
+        port.id === portId && port.direction === direction
+      );
+      if (!boundary) return null;
+      context = { document: child, owner: node, parentContext: context };
+      nodeId = boundary.internalNodeId;
+      portId = boundary.internalPortId;
+    }
+    return null;
+  }
+
+function graphSourceForGenericTypeInput(context, nodeId, portId) {
+    for (let depth = 0; context && depth <= API_COMPOSITE_MAX_NESTING_DEPTH; depth += 1) {
+      const documentValue = context.document;
+      let connections = documentValue.connections || [];
+      if (connections === graph?.connections) {
+        ensureGraphConnectionLookups();
+        const incident = graphIncidentConnectionLookupCache.get(nodeId);
+        connections = incident
+          ? Array.from(incident, id => graphConnectionLookupCache.get(id))
+          : [];
+      }
+      const wire = connections.find(edge => edge?.toNode === nodeId && edge.toPort === portId);
+      if (wire) {
+        return graphPortThroughComposite(context, wire.fromNode, wire.fromPort, "output");
+      }
+      if (!context.owner) return null;
+      const boundary = documentValue.boundaryPorts?.find(port =>
+        port.direction === "input" && port.internalNodeId === nodeId && port.internalPortId === portId
+      );
+      if (!boundary) return null;
+      nodeId = context.owner.id;
+      portId = boundary.id;
+      context = context.parentContext;
+    }
+    return null;
+  }
+
+function graphInputHasApiGenericBinding(node, portId) {
+    if (!node) return false;
+    if (node.operatorId === "container.apiComposite") {
+      const leaf = graphPortThroughComposite(
+        activeGraphGenericTypeContext() || { document: graph },
+        node.id, portId, "input"
+      );
+      if (!leaf) return false;
+      node = leaf.node;
+      portId = leaf.portId;
+    }
+    return OPERATOR_DEFINITIONS[node.operatorId]?.apiGenericBindingParameters?.some(
+      row => row.portId === portId
+    ) === true;
+  }
+
 function graphNodeWithWiredGenericTypes(
     node,
     definition,
-    documentValue = graph
+    documentValue = graph,
+    hierarchyContext = null
   ) {
     const bindings = new Map();
     const parameters = definition?.apiGenericBindingParameters;
@@ -8186,31 +8285,20 @@ function graphNodeWithWiredGenericTypes(
       return { node, bindings };
     }
 
-    const activeDocument = documentValue === graph;
-    let connections = documentValue.connections;
-    if (activeDocument) {
-      ensureGraphConnectionLookups();
-      const incident = graphIncidentConnectionLookupCache.get(node.id);
-      if (!incident?.size) return { node, bindings };
-      connections = Array.from(incident, id => graphConnectionLookupCache.get(id));
-    }
-
+    const context = hierarchyContext ||
+      (documentValue === graph ? activeGraphGenericTypeContext() : null) ||
+      { document: documentValue };
     for (const { portId, parameterKey } of parameters) {
-      const wire = connections.find(edge =>
-        edge?.toNode === node.id && edge.toPort === portId
-      );
-      if (!wire) continue;
-      const source = activeDocument
-        ? findGraphNode(wire.fromNode)
-        : documentValue.nodes.find(candidate => candidate.id === wire.fromNode);
-      const sourceDefinition = OPERATOR_DEFINITIONS[source?.operatorId];
+      const source = graphSourceForGenericTypeInput(context, node.id, portId);
+      if (!source) continue;
+      const sourceDefinition = OPERATOR_DEFINITIONS[source.node.operatorId];
       if (
         typeof sourceDefinition?.apiCompileTimeTypeValue !== "function" ||
-        !sourceDefinition.outputs?.some(port => port.id === wire.fromPort && port.type === "type")
+        !sourceDefinition.outputs?.some(port => port.id === source.portId && port.type === "type")
       ) {
         continue;
       }
-      const type = sourceDefinition.apiCompileTimeTypeValue(source);
+      const type = sourceDefinition.apiCompileTimeTypeValue(source.node);
       if (type) bindings.set(parameterKey, type);
     }
     return {
@@ -8221,22 +8309,57 @@ function graphNodeWithWiredGenericTypes(
     };
   }
 
-function nodeDefinition(node, documentValue = graph) {
+function apiCompositeGenericBoundaryPorts(node, context) {
+    const boundaries = node.parameters?.boundaryPorts;
+    if (!Array.isArray(boundaries) || !context.document.apiCompositeGraphs?.[node.id]) return null;
+    let changed = false;
+    const updated = boundaries.map(boundary => {
+      const leaf = graphPortThroughComposite(context, node.id, boundary.id, boundary.direction);
+      if (!leaf || !OPERATOR_DEFINITIONS[leaf.node.operatorId]?.apiGenericBindingParameters?.length) {
+        return boundary;
+      }
+      const definition = nodeDefinition(leaf.node, leaf.context.document, leaf.context);
+      const specs = boundary.direction === "output" ? definition?.outputs : definition?.inputs;
+      const spec = specs?.find(port => port.id === leaf.portId);
+      if (!spec) return boundary;
+      const type = spec.type || "";
+      const typeVar = type ? "" : spec.typeVar || "";
+      const constraint = spec.constraint || "value";
+      if (type === boundary.type && typeVar === (boundary.typeVar || "") && constraint === (boundary.constraint || "value")) {
+        return boundary;
+      }
+      changed = true;
+      return { ...boundary, type, typeVar, constraint };
+    });
+    return changed ? updated : null;
+  }
+
+function nodeDefinition(node, documentValue = graph, hierarchyContext = null) {
     synchronizeGraphNodeDefinitionCacheEnvironment();
     if (!node || typeof node !== "object") {
       return resolveNodeDefinition(node || {});
     }
     const operator = OPERATOR_DEFINITIONS[node.operatorId];
     const wired = operator?.apiGenericBindingParameters?.length
-      ? graphNodeWithWiredGenericTypes(node, operator, documentValue)
+      ? graphNodeWithWiredGenericTypes(node, operator, documentValue, hierarchyContext)
+      : null;
+    const boundaries = operator?.apiCompositeContainer === true && documentValue
+      ? apiCompositeGenericBoundaryPorts(node, hierarchyContext ||
+          (documentValue === graph ? activeGraphGenericTypeContext() : null) ||
+          { document: documentValue })
       : null;
     const bindings = wired?.bindings;
-    const bindingKey = bindings?.size ? JSON.stringify([...bindings]) : "";
+    const bindingKey = boundaries
+      ? JSON.stringify(boundaries)
+      : bindings?.size ? JSON.stringify([...bindings]) : "";
     const cached = graphNodeDefinitionCache.get(node);
     if (cached?.bindingKey === bindingKey) {
       return cached.definition;
     }
-    const resolved = resolveNodeDefinition(wired?.node || node);
+    const effectiveNode = boundaries
+      ? { ...node, parameters: { ...node.parameters, boundaryPorts: boundaries } }
+      : wired?.node || node;
+    const resolved = resolveNodeDefinition(effectiveNode);
     const definition = bindings?.size
       ? { ...resolved, apiWiredGenericBindings: bindings }
       : resolved;
@@ -11700,9 +11823,7 @@ function connectionProposal(
       fallbackConcreteTypeForPort(
         targetPort
       );
-    const changesApiBinding = targetPort?.definition?.apiGenericBindingParameters?.some(
-      row => row.portId === candidate.toPort
-    );
+    const changesApiBinding = graphInputHasApiGenericBinding(targetPort?.node, candidate.toPort);
     const fixedTypeFastPath = Boolean(
       !changesApiBinding &&
       currentAnalysis &&

@@ -2428,7 +2428,7 @@ function buildCustomCSharpFragmentInWorker(nodeId, source, parseResult, options)
     }
     const worker = new Worker(
       new URL(
-        "js/workers/graph_codegen_worker.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&outline-optional=1&factory=43&wired-generic-types=1&dynamic-type-publication=1",
+        "js/workers/graph_codegen_worker.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&outline-optional=1&factory=43&wired-generic-types=1&dynamic-type-publication=2&composite-generic-wires=2",
         document.baseURI
       ),
       { name: "rml-custom-csharp-builder" }
@@ -5443,11 +5443,8 @@ function commitCustomCSharpEditorValue(
         ) continue;
         const target = findGraphNode(connection.toNode);
         if (!target || dependentDefinitions.has(target.id)) continue;
-        const targetDefinition = nodeDefinition(target);
-        if (targetDefinition?.apiGenericBindingParameters?.some(binding =>
-          binding.portId === connection.toPort
-        )) {
-          dependentDefinitions.set(target.id, targetDefinition);
+        if (graphInputHasApiGenericBinding(target, connection.toPort)) {
+          dependentDefinitions.set(target.id, nodeDefinition(target));
           for (const targetConnectionId of incidentGraphConnectionIds(target.id)) {
             affectedConnectionIds.add(targetConnectionId);
           }

@@ -789,7 +789,7 @@ async function ensureRuntime(
       "../compiler/visual_csharp.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&i18n-rev=2"
     );
     importScripts(
-      "../catalog/api_nodes.js?v=1.25.04-export-folder-events&factory=49&schema=4&portable-types=1&specializations=2&inherited-demand=1&i18n-rev=1&stable-contract-index=1&integrity-certificate=1&wired-generic-types=1&dynamic-type-publication=1"
+      "../catalog/api_nodes.js?v=1.25.04-export-folder-events&factory=49&schema=4&portable-types=1&specializations=2&inherited-demand=1&i18n-rev=1&stable-contract-index=1&integrity-certificate=1&wired-generic-types=1&dynamic-type-publication=2"
     );
 
     if (
@@ -814,7 +814,7 @@ async function ensureRuntime(
     }
 
     importScripts(
-      "../graph/node_graph_codegen.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&portable-types=1&specializations=1&outline-optional=1&type-identity=2&language-type-adapter=7&wired-generic-types=1"
+      "../graph/node_graph_codegen.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&portable-types=1&specializations=1&outline-optional=1&type-identity=2&language-type-adapter=7&wired-generic-types=1&composite-generic-wires=2"
     );
 
     if (
@@ -2380,16 +2380,23 @@ function installPortableTypeContracts(
     Array.isArray(support?.requirements)
       ? support.requirements
       : []) {
+    const apiContract = requirement?.apiContract;
+    const genericNames = new Set(
+      [
+        ...portableGenericRows(apiContract?.ownerGenericParameters),
+        ...portableGenericRows(apiContract?.methodGenericParameters)
+      ].map(row => row.name.replace(/^@/, ""))
+    );
     for (const port of [
       ...(Array.isArray(
-        requirement?.apiContract?.inputPorts
+        apiContract?.inputPorts
       )
-        ? requirement.apiContract.inputPorts
+        ? apiContract.inputPorts
         : []),
       ...(Array.isArray(
-        requirement?.apiContract?.outputPorts
+        apiContract?.outputPorts
       )
-        ? requirement.apiContract.outputPorts
+        ? apiContract.outputPorts
         : [])
     ]) {
       const graphType = String(
@@ -2399,6 +2406,16 @@ function installPortableTypeContracts(
         port?.csType || ""
       );
       if (!graphType || !csType) continue;
+      // Older exports kept the open C# template on fallback object ports.
+      // An unqualified generic parameter does not identify a CLR type.
+      if (
+        graphType === "object" &&
+        genericNames.size > 0 &&
+        [...csType.matchAll(/(?:^|[<(,])@?([A-Za-z_][A-Za-z0-9_]*)(?=$|[>,)\[?*])/g)]
+          .some(([, name]) => genericNames.has(name))
+      ) {
+        continue;
+      }
       const values = evidence.get(graphType) ||
         new Set();
       values.add(csType);

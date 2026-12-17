@@ -1612,33 +1612,17 @@
       .replace(/\?$/, "");
   }
 
+  function expandCSharpTypeAliases(type) {
+    return type.replace(
+      /(^|[^\p{ID_Continue}.@])([A-Za-z]+)(?![\p{ID_Continue}.])/gu,
+      (match, prefix, name) => CSHARP_TYPE_ALIASES.has(name)
+        ? prefix + CSHARP_TYPE_ALIASES.get(name)
+        : match
+    );
+  }
+
   function canonicalPortableCsType(value) {
-    const aliases = new Map([
-      ["bool", "System.Boolean"],
-      ["byte", "System.Byte"],
-      ["sbyte", "System.SByte"],
-      ["short", "System.Int16"],
-      ["ushort", "System.UInt16"],
-      ["int", "System.Int32"],
-      ["uint", "System.UInt32"],
-      ["long", "System.Int64"],
-      ["ulong", "System.UInt64"],
-      ["nint", "System.IntPtr"],
-      ["nuint", "System.UIntPtr"],
-      ["char", "System.Char"],
-      ["float", "System.Single"],
-      ["double", "System.Double"],
-      ["decimal", "System.Decimal"],
-      ["string", "System.String"],
-      ["object", "System.Object"],
-      ["void", "System.Void"]
-    ]);
-    return normalizedPortableCsType(value)
-      .replace(
-        /(^|[^A-Za-z0-9_.@])(bool|byte|sbyte|short|ushort|int|uint|long|ulong|nint|nuint|char|float|double|decimal|string|object|void)(?=$|[^A-Za-z0-9_])/g,
-        (_match, prefix, alias) =>
-          `${prefix}${aliases.get(alias)}`
-      )
+    return expandCSharpTypeAliases(normalizedPortableCsType(value))
       .replace(/\s+/g, "");
   }
 
@@ -10927,8 +10911,8 @@
       if (!text) return "";
       const registered =
         getTypeInformation(text);
-      const csType = normalizeCsType(
-        registered?.csType || text
+      const csType = expandCSharpTypeAliases(
+        normalizeCsType(registered?.csType || text)
       );
       return (
         csType &&
@@ -13697,7 +13681,7 @@
         expression
       );
       if (!match) return "";
-      const type = normalizeCsType(match[1]);
+      const type = expandCSharpTypeAliases(normalizeCsType(match[1]));
       return canDirectlyReferenceType(type)
         ? type
         : "";
@@ -15575,11 +15559,25 @@
     "volatile", "while"
   ]);
 
-  const CSHARP_TYPE_ALIASES = new Set([
-    "bool", "byte", "sbyte", "short", "ushort",
-    "int", "uint", "long", "ulong", "nint", "nuint",
-    "char", "float", "double", "decimal", "string",
-    "object", "void"
+  const CSHARP_TYPE_ALIASES = new Map([
+    ["bool", "System.Boolean"],
+    ["byte", "System.Byte"],
+    ["sbyte", "System.SByte"],
+    ["short", "System.Int16"],
+    ["ushort", "System.UInt16"],
+    ["int", "System.Int32"],
+    ["uint", "System.UInt32"],
+    ["long", "System.Int64"],
+    ["ulong", "System.UInt64"],
+    ["nint", "System.IntPtr"],
+    ["nuint", "System.UIntPtr"],
+    ["char", "System.Char"],
+    ["float", "System.Single"],
+    ["double", "System.Double"],
+    ["decimal", "System.Decimal"],
+    ["string", "System.String"],
+    ["object", "System.Object"],
+    ["void", "System.Void"]
   ]);
 
   function escapeCSharpIdentifier(value) {

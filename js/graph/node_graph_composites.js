@@ -9920,7 +9920,7 @@ function savedApiCompositeRecordFromNode(
       );
     }
     const compositeForRecord = {
-      ...nodeGraphClone(composite),
+      ...serializableApiCompositeTemplate(composite),
       customCSharpFiles:
         customCSharpFilesForNodes(
           composite.nodes,

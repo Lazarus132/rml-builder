@@ -2258,6 +2258,8 @@ function rememberCurrentGraphAnalysis() {
           graphViewMutationRevisionByNodes.get(
             graph.nodes
           ) || 0,
+        compositeMutationSequence:
+          apiCompositeEditor ? graphContentMutationSequence : null,
         environment:
           graphAnalysisEnvironmentIdentity(),
         analysis: currentAnalysis
@@ -2283,6 +2285,8 @@ function restoreCurrentGraphAnalysis() {
             graph.nodes
           ) || 0
         ) ||
+      cached.compositeMutationSequence !==
+        (apiCompositeEditor ? graphContentMutationSequence : null) ||
       !graphAnalysisEnvironmentMatches(
         cached.environment
       )
@@ -9307,7 +9311,8 @@ function portableApiContract(
 
 function portableApiContractForNode(
     node,
-    documentValue = graph
+    documentValue = graph,
+    hierarchyContext = null
   ) {
     const definition =
       OPERATOR_DEFINITIONS[
@@ -9328,7 +9333,8 @@ function portableApiContractForNode(
         graphNodeWithWiredGenericTypes(
           node,
           definition,
-          documentValue
+          documentValue,
+          hierarchyContext
         );
       if (
         storedNodeContract &&
@@ -9426,7 +9432,7 @@ function cloneGraphOpaqueJsonFields(
     return result;
   }
 
-function serializableGraphView(source) {
+function serializableGraphView(source, hierarchyContext = null) {
     const view = graphViewFrom(source);
     return {
       ...cloneGraphOpaqueJsonFields(source, [
@@ -9445,7 +9451,7 @@ function serializableGraphView(source) {
       nodes: view.nodes.map(node => {
         const apiContract =
           node.kind === "operator"
-            ? portableApiContractForNode(node, view)
+            ? portableApiContractForNode(node, source, hierarchyContext)
             : null;
         return {
           ...cloneGraphOpaqueJsonFields(node, [
@@ -9484,7 +9490,9 @@ function serializableGraphView(source) {
           label: node.label || "",
           parameters:
             serializableNodeParameters(
-              node
+              node,
+              source,
+              hierarchyContext
             )
         };
       }),
@@ -9569,6 +9577,49 @@ function serializableGraphView(source) {
       nextSequence:
         view.nextSequence
     };
+  }
+
+function serializableApiCompositeTemplate(source) {
+    const template = nodeGraphClone(source);
+    const contexts = apiCompositeHierarchyContexts(template);
+    const visited = new WeakSet();
+    const serialize = documentValue => {
+      if (visited.has(documentValue)) return;
+      visited.add(documentValue);
+      const hierarchyContext = contexts.get(documentValue);
+      for (const owner of documentValue.nodes) {
+        if (owner?.operatorId !== "container.apiComposite") continue;
+        const child = documentValue.apiCompositeGraphs?.[owner.id];
+        if (!child || !contexts.has(child)) continue;
+        serialize(child);
+        owner.parameters = {
+          ...owner.parameters,
+          boundaryPorts: nodeGraphClone(child.boundaryPorts)
+        };
+      }
+
+      const boundaryPorts = apiCompositeBoundaryRecords(documentValue.boundaryPorts)
+        .map(boundary => {
+          const specification = apiCompositeBoundaryPortSpecification(
+            documentValue, boundary, hierarchyContext
+          );
+          if (!specification) return boundary;
+          const type = String(specification.type || "");
+          return {
+            ...boundary,
+            type,
+            typeVar: type ? "" : String(specification.typeVar || ""),
+            constraint: String(specification.constraint || boundary.constraint)
+          };
+        });
+      Object.assign(
+        documentValue,
+        serializableGraphView(documentValue, hierarchyContext),
+        { boundaryPorts }
+      );
+    };
+    serialize(template);
+    return template;
   }
 
 function portableGraphTypeReferences(
@@ -9922,6 +9973,11 @@ function graphSerializableState(
       );
       rootView = rootRuntimeGraphView();
     }
+    const rootDocument = {
+      ...rootView,
+      apiCompositeGraphs: graph.apiCompositeGraphs || {}
+    };
+    const hierarchyContexts = apiCompositeHierarchyContexts(rootDocument);
     const customCSharpFiles =
       serializableCustomCSharpFiles(
         customCSharpFilesForNodes(
@@ -10043,7 +10099,7 @@ function graphSerializableState(
                     : {})
                 };
           const serializedView =
-            serializableGraphView(composite);
+            serializableGraphView(composite, hierarchyContexts.get(composite));
           if (
             synchronizeCompositeFingerprints
           ) {
@@ -10111,11 +10167,11 @@ function graphSerializableState(
     };
     const apiCompositeGraphs =
       serializeCompositeGraphs(
-        graph.apiCompositeGraphs,
-        rootView.nodes
+        rootDocument.apiCompositeGraphs,
+        rootDocument.nodes
       );
     const serializedRootView =
-      serializableGraphView(rootView);
+      serializableGraphView(rootDocument, hierarchyContexts.get(rootDocument));
     if (
       synchronizeCompositeFingerprints
     ) {
@@ -12181,14 +12237,16 @@ function variadicReducePreview(node, context, operation, type) {
   }
 
 function serializableNodeParameters(
-    node
+    node,
+    documentValue = graph,
+    hierarchyContext = null
   ) {
     const parameters =
       nodeGraphClone(node?.parameters || {});
 
     return normalizePortLayoutParameter(
       parameters,
-      nodeDefinition(node),
+      nodeDefinition(node, documentValue, hierarchyContext),
       node?.kind === "configuration" ||
         node?.operatorId ===
           "container.apiComposite"

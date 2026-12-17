@@ -328,37 +328,60 @@
     return Number.isFinite(number) ? number : fallback;
   }
 
-  function writeColorComponents(
-    value,
-    alpha,
-    target,
-    offset
-  ) {
-    const text = String(value || "#9da8b4").trim();
-    const match = text.match(
+  const wireColorComponentsCache = new Map();
+  const WIRE_COLOR_CACHE_LIMIT = 512;
+  const fallbackWireColorComponents = [0.616, 0.659, 0.706, 1];
+
+  function parseWireColor(text) {
+    const hex = text.match(
       /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})?$/i
     );
-
-    if (!match) {
-      target[offset] = 0.616;
-      target[offset + 1] = 0.659;
-      target[offset + 2] = 0.706;
-      target[offset + 3] = alpha;
-      return;
+    if (hex) {
+      return [
+        Number.parseInt(hex[1], 16) / 255,
+        Number.parseInt(hex[2], 16) / 255,
+        Number.parseInt(hex[3], 16) / 255,
+        hex[4] ? Number.parseInt(hex[4], 16) / 255 : 1
+      ];
     }
 
-    target[offset] =
-      Number.parseInt(match[1], 16) / 255;
-    target[offset + 1] =
-      Number.parseInt(match[2], 16) / 255;
-    target[offset + 2] =
-      Number.parseInt(match[3], 16) / 255;
-    target[offset + 3] =
-      alpha * (
-        match[4]
-          ? Number.parseInt(match[4], 16) / 255
-          : 1
-      );
+    // Catalog-generated graph colors use the space-separated CSS hsl() form.
+    const hsl = text.match(
+      /^hsl\(\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+))%\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+))%\s*\)$/i
+    );
+    if (!hsl) return null;
+    const [degrees, saturationPercent, lightnessPercent] = hsl.slice(1).map(Number);
+    if (![degrees, saturationPercent, lightnessPercent].every(Number.isFinite)) return null;
+
+    const hue = ((degrees % 360) + 360) % 360 / 60;
+    const saturation = clamp(saturationPercent / 100, 0, 1);
+    const lightness = clamp(lightnessPercent / 100, 0, 1);
+    const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation;
+    const secondary = chroma * (1 - Math.abs(hue % 2 - 1));
+    const [red, green, blue] = [
+      [chroma, secondary, 0], [secondary, chroma, 0],
+      [0, chroma, secondary], [0, secondary, chroma],
+      [secondary, 0, chroma], [chroma, 0, secondary]
+    ][Math.floor(hue)];
+    const lightnessOffset = lightness - chroma / 2;
+    return [red + lightnessOffset, green + lightnessOffset, blue + lightnessOffset, 1];
+  }
+
+  function writeColorComponents(value, alpha, target, offset) {
+    const text = String(value || "#9da8b4").trim();
+    let components = wireColorComponentsCache.get(text);
+    if (!components) {
+      components = parseWireColor(text) || fallbackWireColorComponents;
+      if (wireColorComponentsCache.size >= WIRE_COLOR_CACHE_LIMIT) {
+        wireColorComponentsCache.delete(wireColorComponentsCache.keys().next().value);
+      }
+      wireColorComponentsCache.set(text, components);
+    }
+
+    target[offset] = components[0];
+    target[offset + 1] = components[1];
+    target[offset + 2] = components[2];
+    target[offset + 3] = alpha * components[3];
   }
 
   function cubicPoint(curve, t) {

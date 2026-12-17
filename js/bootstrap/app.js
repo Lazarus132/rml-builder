@@ -6926,7 +6926,7 @@ function ensureGraphCodegenWorker() {
 
   const worker = new Worker(
     new URL(
-      "../workers/graph_codegen_worker.js?v=1.25.04-export-folder-events&null-fallback=3&portable-types=1&specializations=1&open-generic-identity=3&outline-optional=1&factory=49&type-identity=2&language-catalog-separation=11&stable-contract-index=1&integrity-certificate=1&wired-generic-types=1&dynamic-type-publication=1",
+      "../workers/graph_codegen_worker.js?v=1.25.04-export-folder-events&null-fallback=3&portable-types=1&specializations=1&open-generic-identity=3&outline-optional=1&factory=49&type-identity=2&language-catalog-separation=11&stable-contract-index=1&integrity-certificate=1&wired-generic-types=1&dynamic-type-publication=2&composite-generic-wires=2",
       APP_SCRIPT_BASE_URL
     ),
     {
@@ -15329,6 +15329,8 @@ let projectDraftWriteRunning = false;
 let projectDraftFlushPromise =
   Promise.resolve();
 let projectDraftLastWriteError = null;
+let projectDraftRestoreState = "pending";
+let projectDraftHasSavedRecord = false;
 const projectDraftDiagnostics = {
   streamAttempts: 0,
   staleSnapshots: 0,
@@ -15429,6 +15431,26 @@ function openProjectDraftDatabase() {
       );
     };
   });
+}
+
+function renderProjectDraftStatus() {
+  const label = elements.workspaceRestoreState;
+  if (!label) return;
+  const restoreBlocked = projectDraftRestoreState === "blocked";
+  label.textContent = window.RMLI18n.t(
+    restoreBlocked
+      ? "draft.status.restore_blocked"
+      : projectDraftLastWriteError
+        ? "ui.literal.fcf3722ec73e"
+        : projectDraftHasSavedRecord
+          ? "{{i18n:js.presentation.d5839c5ced50}}"
+          : "draft.status.no_saved_record"
+  );
+  const container = label.closest?.(".local-state") || label.parentElement;
+  if (container?.dataset) {
+    container.dataset.state =
+      restoreBlocked || projectDraftLastWriteError ? "error" : "ready";
+  }
 }
 
 async function writeProjectDraftRecord(
@@ -15538,6 +15560,8 @@ async function readProjectDraftRecord() {
       }
     );
 
+    if (!record) return null;
+
     if (isPlainObject(record?.project)) {
       return record;
     }
@@ -15552,7 +15576,7 @@ async function readProjectDraftRecord() {
       typeof record.projectBlob.text !==
         "function"
     ) {
-      return null;
+      throw new Error(window.RMLI18n.t("ui.literal.d8ac1999583b"));
     }
 
     const response = await projectIoRequest(
@@ -15569,14 +15593,12 @@ async function readProjectDraftRecord() {
       }
     );
     if (!isPlainObject(response?.value)) {
-      return null;
+      throw new Error(window.RMLI18n.t("ui.literal.d8ac1999583b"));
     }
     return {
       ...record,
       project: response.value
     };
-  } catch (error) {
-    return null;
   } finally {
     database?.close?.();
   }
@@ -15645,6 +15667,8 @@ function flushProjectDraftWrites() {
             );
             projectDraftLastWriteError =
               null;
+            projectDraftHasSavedRecord = true;
+            renderProjectDraftStatus();
             projectDraftDiagnostics
               .completedWrites += 1;
             projectDraftDiagnostics
@@ -15692,6 +15716,7 @@ function flushProjectDraftWrites() {
               error instanceof Error
                 ? error
                 : new Error(String(error));
+            renderProjectDraftStatus();
             console.warn(
               window.RMLI18n.t("ui.literal.fcf3722ec73e"),
               error
@@ -15716,6 +15741,8 @@ function flushProjectDraftWrites() {
 }
 
 async function persistProjectDraftImmediately() {
+  if (projectDraftRestoreState !== "ready") return;
+
   if (
     projectDraftPersistIdleHandle &&
     typeof cancelIdleCallback ===
@@ -15757,6 +15784,9 @@ async function commitSuccessfulProjectStorage(
       state.projectId
     );
 
+  if (projectDraftRestoreState === "blocked") {
+    projectDraftRestoreState = "ready";
+  }
   await persistProjectDraftImmediately();
 
   if (
@@ -15787,6 +15817,8 @@ async function commitSuccessfulProjectStorage(
 }
 
 function persist(immediate = false) {
+  if (projectDraftRestoreState !== "ready") return;
+
   projectDraftPersistRevision += 1;
   const revision =
     projectDraftPersistRevision;
@@ -15841,11 +15873,15 @@ function persist(immediate = false) {
 }
 
 function flushProjectDraftForLifecycle() {
+  if (projectDraftRestoreState !== "ready") return;
+
   projectDraftDiagnostics
     .lifecycleFlushes += 1;
 
   window.RMLDynamicGraphHost
     ?.flushPendingEditorEdits?.();
+
+  if (projectDraftPersistRevision <= 0) return;
 
   if (
     projectDraftPersistIdleHandle &&
@@ -15859,9 +15895,6 @@ function flushProjectDraftForLifecycle() {
   }
   projectDraftPersistSchedule += 1;
 
-  if (projectDraftPersistRevision <= 0) {
-    projectDraftPersistRevision = 1;
-  }
   const revision =
     projectDraftPersistRevision;
 
@@ -16187,11 +16220,10 @@ function applyLoadedProject(
 let initialExampleProjectLoadError = null;
 
 async function restore() {
-  const indexedDraft =
-    await readProjectDraftRecord();
-
-  if (indexedDraft?.project) {
-    try {
+  let restoreFailed = false;
+  try {
+    const indexedDraft = await readProjectDraftRecord();
+    if (indexedDraft?.project) {
       const project =
         parseProjectDocument(
           indexedDraft.project
@@ -16206,20 +16238,20 @@ async function restore() {
             "startup-indexeddb-restore"
         }
       );
-      return;
-    } catch (error) {
-      console.warn(
-        window.RMLI18n.t("ui.literal.d8ac1999583b"),
-        error
-      );
+      projectDraftHasSavedRecord = true;
+      return true;
     }
+  } catch (error) {
+    restoreFailed = true;
+    console.warn(
+      window.RMLI18n.t("ui.literal.d8ac1999583b"),
+      error
+    );
   }
 
-  const saved =
-    localStorage.getItem(ACTIVE_STORAGE_KEY);
-
-  if (saved) {
-    try {
+  try {
+    const saved = localStorage.getItem(ACTIVE_STORAGE_KEY);
+    if (saved) {
       const project =
         await parseProjectJsonText(
           saved,
@@ -16235,13 +16267,15 @@ async function restore() {
             "startup-localstorage-restore"
         }
       );
-      return;
-    } catch (error) {
-      console.warn(
-        window.RMLI18n.t("ui.literal.3d4b92cdbca8"),
-        error
-      );
+      projectDraftHasSavedRecord = true;
+      return !restoreFailed;
     }
+  } catch (error) {
+    restoreFailed = true;
+    console.warn(
+      window.RMLI18n.t("ui.literal.3d4b92cdbca8"),
+      error
+    );
   }
 
   try {
@@ -16266,6 +16300,7 @@ async function restore() {
             `${EXAMPLE_PROJECT_FILE_NAME} could not be loaded.`
           );
   }
+  return !restoreFailed;
 }
 
 function optionMarkup(value, label, selectedValue) {
@@ -31847,14 +31882,7 @@ function beginStartupStatus(
       }
       finished = true;
       completing = false;
-      if (label) {
-        label.textContent =
-          window.RMLI18n.t("{{i18n:js.presentation.d5839c5ced50}}");
-      }
-      if (container?.dataset) {
-        container.dataset.state =
-          "ready";
-      }
+      renderProjectDraftStatus();
       finishBuilderWork(workSession);
       return true;
     },
@@ -31880,14 +31908,7 @@ function beginStartupStatus(
         return false;
       }
       finished = true;
-      if (label) {
-        label.textContent =
-          window.RMLI18n.t("{{i18n:js.presentation.d5839c5ced50}}");
-      }
-      if (container?.dataset) {
-        container.dataset.state =
-          "ready";
-      }
+      renderProjectDraftStatus();
       return completed;
     },
     get visible() {
@@ -50775,7 +50796,7 @@ async function initialize() {
   await paintBuilderUi();
 
   preventGlobalDoubleSelection();
-  await restore();
+  projectDraftRestoreState = await restore() ? "ready" : "blocked";
   await completeStartupStage(
     window.RMLI18n.t(
       "startup.stage.saved_source_restored"
