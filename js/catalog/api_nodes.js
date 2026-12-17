@@ -287,6 +287,9 @@
     Promise.resolve();
   let factoryOperationEpoch = 0;
   let activeFactoryOperationLease = null;
+  let publishedDynamicTypeRegistry = null;
+  let verifiedDynamicTypeLease = null;
+  const pendingDynamicTypesByRegistry = new Map();
   let compatibleLegacyAliasRevision = 0;
   const portableAdmissionRecords =
     new WeakMap();
@@ -351,6 +354,12 @@
         ) {
           activeFactoryOperationLease =
             null;
+          verifiedDynamicTypeLease = null;
+          if (flushPendingDynamicGraphTypes()) {
+            window.dispatchEvent(new CustomEvent(
+              "rml-api-dynamic-port-types-ready"
+            ));
+          }
         }
       }
     };
@@ -362,6 +371,22 @@
     factoryOperationPromise =
       queued.catch(() => null);
     return queued;
+  }
+
+  function flushPendingDynamicGraphTypes() {
+    const pending = pendingDynamicTypesByRegistry.get(
+      publishedDynamicTypeRegistry
+    );
+    pendingDynamicTypesByRegistry.clear();
+    let registeredType = false;
+    for (const publish of pending?.values() || []) {
+      try {
+        if (publish()) registeredType = true;
+      } catch (error) {
+        console.error("Could not register a deferred API port type.", error);
+      }
+    }
+    return registeredType;
   }
 
   function assertFactoryOperationLease(
@@ -6819,6 +6844,7 @@
     const previousReport = window.RMLApiNodeFactoryReport || null;
     const previousFactoryVersion = Number(window.__RMLApiNodeFactoryVersion) || 0;
     const previousLegacyOperatorResolver = legacyOperatorResolver;
+    const previousDynamicTypeRegistry = publishedDynamicTypeRegistry;
     let catalogPublication = null;
     let registryMutationStarted = false;
     let publicationNotificationStarted = false;
@@ -7107,6 +7133,8 @@
         typeDefinitions[id] =
           information;
       }
+      publishedDynamicTypeRegistry = stagingRegistry;
+      verifiedDynamicTypeLease = null;
       const nextGeneratedValueTypes =
         new Set(
           stagedValueTypes.filter(id =>
@@ -7252,6 +7280,9 @@
         );
       }
       publicationNotificationStarted = true;
+      // Ready listeners can specialize API ports synchronously.
+      verifiedDynamicTypeLease = lease;
+      flushPendingDynamicGraphTypes();
       completeFactoryReady(report);
       try {
         window.dispatchEvent(
@@ -7274,6 +7305,7 @@
       if (publicationNotificationStarted) {
         throw error;
       }
+      publishedDynamicTypeRegistry = previousDynamicTypeRegistry;
       if (registryMutationStarted) {
         for (const id of
           Object.keys(definitions)) {
@@ -8148,15 +8180,29 @@
       const liveRegistry =
         window.RMLModNodeRegistry;
       if (
-        activeFactoryOperationLease ||
         !liveRegistry ||
         liveRegistry === registry ||
+        publishedDynamicTypeRegistry !== registry ||
         typeof liveRegistry.registerType !==
           "function" ||
         typeof liveRegistry.getTypeInformation !==
           "function"
       ) {
-        return;
+        return false;
+      }
+      if (
+        activeFactoryOperationLease &&
+        activeFactoryOperationLease !== verifiedDynamicTypeLease
+      ) {
+        let pending = pendingDynamicTypesByRegistry.get(registry);
+        if (!pending) {
+          pending = new Map();
+          pendingDynamicTypesByRegistry.set(registry, pending);
+        }
+        pending.set(graphType, () =>
+          publishDynamicGraphType(graphType, information)
+        );
+        return false;
       }
       const published = {
           ...information,
@@ -8192,12 +8238,10 @@
           existing,
           published
         );
-      } else {
-        liveRegistry.registerType(
-          graphType,
-          published
-        );
+        return false;
       }
+      liveRegistry.registerType(graphType, published);
+      return true;
     }
 
     function ensureDynamicGraphTypePublished(
@@ -8761,6 +8805,11 @@
           apiText("api.catalog.port.type", "Type"),
           "type"
         )],
+        apiCompileTimeTypeValue() {
+          return !openGeneric && canDirectlyReferenceType(csType)
+            ? csType
+            : "";
+        },
         codegenExpression(api) {
           if (!openGeneric) {
             return `typeof(${csType})`;
@@ -10865,9 +10914,14 @@
           prefix,
           position
         );
+      const contract = node?.apiContract;
+      const savedBinding = Object.hasOwn(
+        contract?.wiredGenericBindings ?? {},
+        parameterKey
+      ) ? "" : contract?.genericBindings?.[portId];
       const raw =
         node?.parameters?.[parameterKey] ??
-        node?.apiContract?.genericBindings?.[portId] ??
+        savedBinding ??
         "";
       const text = String(raw || "").trim();
       if (!text) return "";
@@ -13891,10 +13945,14 @@
         return "object";
       }
       const known = graphTypeByCs.get(csType);
-      if (
-        known &&
-        getTypeInformation(known)
-      ) {
+      const knownInformation = known && getTypeInformation(known);
+      if (knownInformation) {
+        if (
+          publishedDynamicTypeRegistry === registry &&
+          !window.RMLModNodeRegistry?.getTypeInformation?.(known)
+        ) {
+          publishDynamicGraphType(known, knownInformation);
+        }
         return known;
       }
       if (known) {

@@ -140,7 +140,7 @@
     scriptUrl
   ).href;
   const csharpNodesUrl = new URL(
-    "csharp_nodes.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&i18n-rev=1",
+    "csharp_nodes.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&i18n-rev=1&wired-generic-types=1",
     scriptUrl
   ).href;
   const universalPerformanceNodesUrl = new URL(
@@ -152,7 +152,7 @@
     scriptUrl
   ).href;
   const apiNodesUrl = new URL(
-    "api_nodes.js?v=1.25.04-export-folder-events&factory=49&schema=4&portable-types=1&specializations=2&inherited-demand=1&i18n-rev=1&stable-contract-index=1&integrity-certificate=1",
+    "api_nodes.js?v=1.25.04-export-folder-events&factory=49&schema=4&portable-types=1&specializations=2&inherited-demand=1&i18n-rev=1&stable-contract-index=1&integrity-certificate=1&wired-generic-types=1&dynamic-type-publication=1",
     scriptUrl
   ).href;
 
@@ -8647,7 +8647,9 @@
   function currentCatalogDemandRequirements() {
     const result = {
       operatorIds: new Set(),
-      portableOwners: new Map()
+      portableOwners: new Map(),
+      genericTypeOwners: new Set(),
+      genericTypeOperatorIds: new Set()
     };
     const graph =
       window.RMLBuilderBridge
@@ -8657,6 +8659,33 @@
     if (!graph || typeof graph !== "object") {
       return result;
     }
+    const registry = window.RMLModNodeRegistry;
+    const definitions = registry?.getNodeDefinitions?.() || {};
+    const types = registry?.getTypeDefinitions?.() || {};
+    const rememberGenericType = value => {
+      if (typeof value !== "string") return;
+      const type = catalogStreamNormalizeCsType(types[value]?.csType || value);
+      if (!type || result.genericTypeOwners.has(type)) return;
+      result.genericTypeOwners.add(type);
+      collectCatalogStreamReferences(type, result.genericTypeOwners);
+      const contracts = window.RMLCSharpContracts;
+      if (!type.includes("<") || typeof contracts?.parseTypeRef !== "function") return;
+      try {
+        const pending = [contracts.parseTypeRef(type)];
+        while (pending.length > 0) {
+          const argument = pending.pop();
+          result.genericTypeOwners.add(catalogStreamNormalizeCsType(
+            contracts.emitTypeSyntax(argument, { global: false })
+          ));
+          if (argument.elementType) pending.push(argument.elementType);
+          for (const segment of argument.segments || []) {
+            pending.push(...segment.genericArguments);
+          }
+        }
+      } catch {
+        // Unrecognized syntax can only produce an optional lookup.
+      }
+    };
     const visited = new WeakSet();
     const stack = [graph];
     while (stack.length > 0) {
@@ -8672,6 +8701,7 @@
         continue;
       }
       visited.add(value);
+      const nodes = new Map();
       for (const node of value.nodes) {
         if (
           !node ||
@@ -8684,11 +8714,18 @@
         const operatorId = String(
           node.operatorId || ""
         ).trim();
+        nodes.set(node.id, node);
         const contractKind = String(
           node.apiContract?.kind || ""
         ).trim();
+        if (operatorId.startsWith("api.")) {
+          for (const [key, type] of Object.entries(node.parameters || {})) {
+            if (/^api(?:Owner)?Generic\d+$/.test(key)) rememberGenericType(type);
+          }
+        }
         if (
           !operatorId.startsWith("api.") ||
+          operatorId.startsWith("api.type.") ||
           contractKind === "type"
         ) {
           continue;
@@ -8702,6 +8739,28 @@
             operatorId,
             owner
           );
+        }
+      }
+      for (const edge of value.connections) {
+        if (!/^(?:ownerGeneric|generic)\d+$/.test(edge?.toPort)) continue;
+        const target = nodes.get(edge.toNode);
+        const targetId = String(target?.operatorId || "");
+        if (!targetId.startsWith("api.")) continue;
+        const bindings = definitions[targetId]?.apiGenericBindingParameters;
+        if (Array.isArray(bindings) && !bindings.some(binding => binding.portId === edge.toPort)) {
+          continue;
+        }
+        const source = nodes.get(edge.fromNode);
+        const sourceId = String(source?.operatorId || "");
+        if (sourceId.startsWith("api.type.") && edge.fromPort === "value") {
+          result.genericTypeOperatorIds.add(sourceId);
+        }
+        const definition = definitions[sourceId];
+        if (
+          typeof definition?.apiCompileTimeTypeValue === "function" &&
+          definition.outputs?.some(port => port.id === edge.fromPort && port.type === "type")
+        ) {
+          rememberGenericType(definition.apiCompileTimeTypeValue(source));
         }
       }
       for (const collection of [
@@ -9289,6 +9348,8 @@
           : []
       ),
       requiredOperatorIds: new Set(),
+      genericTypeOwners: new Set(),
+      genericTypeOperatorIds: new Set(),
       operatorRows: new Map(),
       operatorShardCounts: new Map(
         manifest.operatorShardCounts || []
@@ -10721,7 +10782,8 @@
     const requirements =
       currentCatalogDemandRequirements();
     const pinnedIds = [
-      ...requirements.operatorIds
+      ...requirements.operatorIds,
+      ...requirements.genericTypeOperatorIds
     ];
     const requestedIds = [
       ...new Set(
@@ -10736,6 +10798,8 @@
           )
       )
     ];
+    const optionalTypeIds = new Set(requirements.genericTypeOperatorIds);
+    for (const operatorId of requestedIds) optionalTypeIds.delete(operatorId);
     const allIds = [
       ...new Set([
         ...pinnedIds,
@@ -10825,6 +10889,7 @@
             [record?.owner]
           );
         }
+        if (!record && optionalTypeIds.has(operatorId)) continue;
         const portableOwner =
           requirements.portableOwners.get(
             operatorId
@@ -11064,6 +11129,8 @@
       dependencyPending.push(owner);
     };
 
+    for (const owner of requirements.genericTypeOwners) queueDependency(owner);
+
     let directLoaded = 0;
     for (const owner of pinnedDirect) {
       catalogStreamThrowIfAborted(signal);
@@ -11136,6 +11203,8 @@
         await yieldCatalogCacheWork();
       }
     }
+    state.genericTypeOwners = requirements.genericTypeOwners;
+    state.genericTypeOperatorIds = requirements.genericTypeOperatorIds;
     state.hydrationRevision += 1;
     return Object.freeze({
       requested: allIds.length,
@@ -11881,6 +11950,8 @@
               left[1].localeCompare(right[1])
             )
         : [];
+    const genericTypeOwners = [...requirements.genericTypeOwners].sort();
+    const genericTypeOperatorIds = [...requirements.genericTypeOperatorIds].sort();
     const fingerprint = String(
       state?.manifest?.catalogFingerprint || ""
     );
@@ -11890,12 +11961,16 @@
     );
     return Object.freeze({
       ids: Object.freeze(ids),
+      genericTypeOwners: Object.freeze(genericTypeOwners),
+      genericTypeOperatorIds: Object.freeze(genericTypeOperatorIds),
       completeOwners:
         Object.freeze(completeOwners),
       key: JSON.stringify({
         fingerprint,
         revision,
         ids,
+        genericTypeOwners,
+        genericTypeOperatorIds,
         completeOwners,
         portableOwners,
         ephemeral:
@@ -11914,6 +11989,11 @@
       descriptor.ids.some(operatorId =>
         !state.requiredOperatorIds.has(operatorId)
       ) ||
+      descriptor.genericTypeOwners.some(owner =>
+        !state.genericTypeOwners.has(owner) &&
+        !state.rows.has(state.genericOwnerAliases.get(owner) || owner)
+      ) ||
+      descriptor.genericTypeOperatorIds.some(operatorId => !state.genericTypeOperatorIds.has(operatorId)) ||
       descriptor.completeOwners.some(owner => {
         const actualOwner =
           state.genericOwnerAliases.get(owner) ||
@@ -19210,6 +19290,42 @@
   window.addEventListener("rml-scanner-connection", updateStatus);
   window.addEventListener("rml-runtime-readiness", updateStatus);
 
+  async function ensureCatalogGenericTypeMetadata() {
+    const state = catalogDemandState;
+    const activeCatalog = statusCatalog();
+    if (
+      !state?.streamV1 ||
+      !factoryMatchesCatalog(activeCatalog, window.RMLApiNodeFactoryReport)
+    ) {
+      return Object.freeze({ available: false, loaded: 0, metadataChanged: false });
+    }
+    const requirements = currentCatalogDemandRequirements();
+    if (requirements.genericTypeOwners.size === 0 && requirements.genericTypeOperatorIds.size === 0) {
+      return Object.freeze({
+        ...catalogStreamDemandSatisfiedResult(state),
+        metadataChanged: false
+      });
+    }
+    const previousRevision = activeCatalog?.catalogDemandRevision;
+    const result = await ensureCatalogStreamDemandOperators(
+      [...requirements.operatorIds],
+      {
+        allowFullFallback: false,
+        hydratePortableOwners: true,
+        completePortableOwners: new Set(state.completeMemberOwners)
+      }
+    );
+    const nextCatalog = statusCatalog();
+    return Object.freeze({
+      ...result,
+      metadataChanged: Boolean(
+        result?.available === true && !result.error &&
+        nextCatalog?.catalogDemandRevision !== previousRevision &&
+        factoryMatchesCatalog(nextCatalog, window.RMLApiNodeFactoryReport)
+      )
+    });
+  }
+
   Object.defineProperty(
     window,
     "RMLCatalogDemandCache",
@@ -19228,6 +19344,7 @@
           catalogDemandQueryPalette,
         ensureOperators:
           ensureCatalogDemandOperators,
+        ensureGenericTypeMetadata: ensureCatalogGenericTypeMetadata,
         ensureFull:
           activateFullCatalogDemandFallback,
         getState:

@@ -2428,7 +2428,7 @@ function buildCustomCSharpFragmentInWorker(nodeId, source, parseResult, options)
     }
     const worker = new Worker(
       new URL(
-        "js/workers/graph_codegen_worker.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&outline-optional=1&factory=43",
+        "js/workers/graph_codegen_worker.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&outline-optional=1&factory=43&wired-generic-types=1&dynamic-type-publication=1",
         document.baseURI
       ),
       { name: "rml-custom-csharp-builder" }
@@ -5428,6 +5428,32 @@ function commitCustomCSharpEditorValue(
       );
       return true;
     }
+    const dependentDefinitions = new Map();
+    if (
+      genericStructuralEditor &&
+      typeof previousDefinition?.apiCompileTimeTypeValue === "function"
+    ) {
+      for (const connectionId of incidentGraphConnectionIds(nodeId)) {
+        const connection = graphConnectionById(connectionId);
+        if (
+          connection?.fromNode !== nodeId ||
+          !previousDefinition.outputs?.some(port =>
+            port.id === connection.fromPort && port.type === "type"
+          )
+        ) continue;
+        const target = findGraphNode(connection.toNode);
+        if (!target || dependentDefinitions.has(target.id)) continue;
+        const targetDefinition = nodeDefinition(target);
+        if (targetDefinition?.apiGenericBindingParameters?.some(binding =>
+          binding.portId === connection.toPort
+        )) {
+          dependentDefinitions.set(target.id, targetDefinition);
+          for (const targetConnectionId of incidentGraphConnectionIds(target.id)) {
+            affectedConnectionIds.add(targetConnectionId);
+          }
+        }
+      }
+    }
     for (const candidate of nodes) {
       candidate.parameters =
         candidate.parameters &&
@@ -5446,6 +5472,18 @@ function commitCustomCSharpEditorValue(
     if (genericStructuralEditor) {
       graphNodeDefinitionCache = new WeakMap();
       currentAnalysis = null;
+      if (typeof synchronizeChangedApiCompositeNodePortContract === "function") {
+        for (const [dependentId, before] of dependentDefinitions) {
+          const dependent = findGraphNode(dependentId);
+          if (dependent) {
+            synchronizeChangedApiCompositeNodePortContract(
+              dependentId,
+              before,
+              nodeDefinition(dependent)
+            );
+          }
+        }
+      }
       const pruneResult = pruneConnections();
       if (
         typeof synchronizeChangedApiCompositeNodePortContract ===
@@ -5458,23 +5496,16 @@ function commitCustomCSharpEditorValue(
           { exposeCurrent: true }
         );
       }
-      for (const connection of graph.connections || []) {
-        if (
-          String(connection?.fromNode || "") === String(nodeId) ||
-          String(connection?.toNode || "") === String(nodeId)
-        ) {
-          affectedConnectionIds.add(connection.id);
+      const nodeContentIds = [String(nodeId), ...dependentDefinitions.keys()];
+      for (const affectedNodeId of nodeContentIds) {
+        for (const connectionId of incidentGraphConnectionIds(affectedNodeId)) {
+          affectedConnectionIds.add(connectionId);
         }
       }
       renderGraphMutationDelta({
-        nodeIds: [
-          ...new Set([
-            ...(previousSelection?.nodeIds || []),
-            String(nodeId)
-          ])
-        ],
+        nodeIds: [...new Set([...(previousSelection?.nodeIds || []), ...nodeContentIds])],
         connectionIds: affectedConnectionIds,
-        nodeContentIds: [String(nodeId)]
+        nodeContentIds
       });
       refreshDisplayValueNodes();
       scheduleAcceptedGraphPersistenceAfterPaint({

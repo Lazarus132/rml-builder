@@ -189,7 +189,7 @@
       dependencies: Object.freeze([]),
       files: Object.freeze([
         Object.freeze({
-          url: "../catalog/catalog_loader.js?v=1.25.04-export-folder-events&status-catalog=7&portable-types=1&specializations=2&inherited-demand=1&readiness-rev=2&i18n-rev=2&catalog-authority=14&integrity-certificate=1&demand-reuse=1",
+          url: "../catalog/catalog_loader.js?v=1.25.04-export-folder-events&status-catalog=7&portable-types=1&specializations=2&inherited-demand=1&readiness-rev=2&i18n-rev=2&catalog-authority=14&integrity-certificate=1&demand-reuse=1&wired-generic-types=1&generic-type-metadata=1&dynamic-type-publication=1",
           ready: () =>
             window.RMLCatalogImportGate?.moduleId ===
               SCRIPT_LOADER_MODULE_ID &&
@@ -243,7 +243,7 @@
               ?.version === 1
         }),
         Object.freeze({
-          url: "../graph/node_graph_codegen.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&portable-types=1&specializations=1&outline-optional=1&type-identity=2&language-type-adapter=7",
+          url: "../graph/node_graph_codegen.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&portable-types=1&specializations=1&outline-optional=1&type-identity=2&language-type-adapter=7&wired-generic-types=1",
           ready: () =>
             window.RMLTypedNodeGraphGenerator?.moduleId ===
               SCRIPT_LOADER_MODULE_ID &&
@@ -275,7 +275,7 @@
               SCRIPT_LOADER_MODULE_ID
         }),
         Object.freeze({
-          url: "../graph/node_graph_custom_csharp.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&worker-null-fallback=3&portable-types=1&specializations=1&i18n-rev=2&factory=43",
+          url: "../graph/node_graph_custom_csharp.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&worker-null-fallback=3&portable-types=1&specializations=1&i18n-rev=2&factory=43&wired-generic-types=1&dynamic-type-publication=1",
           ready: () =>
             window.RMLNodeGraphCustomCSharpModuleId ===
               SCRIPT_LOADER_MODULE_ID
@@ -284,7 +284,7 @@
           url: "../graph/node_graph_guided.js?v=1-physical-modules-v748"
         }),
         Object.freeze({
-          url: "../graph/node_graph_view.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&status-readiness=5&schema=4&type-migration=1&portable-types=1&specializations=1&readiness-rev=4&i18n-rev=2&outline-optional=1",
+          url: "../graph/node_graph_view.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&status-readiness=5&schema=4&type-migration=1&portable-types=1&specializations=1&readiness-rev=4&i18n-rev=2&outline-optional=1&wired-generic-types=1&type-suggestions=2&type-suggestion-toggle=1&generic-type-metadata=1&dynamic-type-publication=1",
           ready: () =>
             window.RMLNodeGraphViewModuleId ===
               SCRIPT_LOADER_MODULE_ID
@@ -1146,6 +1146,16 @@
 
     let loadIntent = 0;
     let loading = false;
+    const catalogPhaseTitles = new Map([
+      ["catalog-ready", "ui.auto.e11c62ea5c13"],
+      ["fingerprint-mismatch", "ui.auto.864578600d79"],
+      ["catalog-records", "ui.auto.864578600d79"],
+      ["stream-committed", "ui.auto.c6e763c4d979"],
+      ["verified-cache-match", "ui.auto.4c1216c7714b"],
+      ["fingerprint-match", "ui.auto.4c1216c7714b"],
+      ["factory-activation", "ui.auto.b3eedfd6c481"],
+      ["complete", "ui.auto.bc61ef326841"]
+    ]);
     const statusRepresentsVerifiedLive = status => {
       const connection =
         window.RMLRuntimeBridge
@@ -1205,7 +1215,36 @@
               window.RMLI18n.t("ui.auto.112240abb0c0")
           }
         );
-        await window.RMLCatalogImportGate
+        let progress = 8;
+        const onProgress = detail => {
+          if (!workSession || !loading || intent !== loadIntent || detail?.branch === "fallback") {
+            return;
+          }
+          const fraction = Number(detail?.progress);
+          if (!Number.isFinite(fraction)) return;
+          // Synchronization can still hydrate the project's API nodes after reporting scanner completion.
+          progress = Math.max(progress, 8 + Math.round(88 * Math.min(1, Math.max(0, fraction))));
+          const title = catalogPhaseTitles.get(detail.phase);
+          const completed = Number(detail.completed);
+          const total = Number(detail.total);
+          const hasCounts = Number.isFinite(completed) && completed >= 0 &&
+            Number.isFinite(total) && total > 0;
+          const language = window.RMLI18n.language;
+          builderWork?.update?.(workSession, {
+            ...(title ? { title: window.RMLI18n.t(title) } : {}),
+            progress,
+            detail: hasCounts
+              ? window.RMLI18n.format("import.work.catalog_progress", {
+                  completed: completed.toLocaleString(language),
+                  total: total.toLocaleString(language),
+                  unit: window.RMLI18n.t(detail.unit === "records"
+                    ? "import.work.catalog_records"
+                    : "import.work.catalog_units")
+                })
+              : window.RMLI18n.t("ui.auto.112240abb0c0")
+          });
+        };
+        const synchronized = await window.RMLCatalogImportGate
           ?.synchronizeLive?.({
             showWork:
               !liveRecheck &&
@@ -1213,8 +1252,15 @@
             showWorkOnCatalogChange:
               liveRecheck,
             forceRetry: true,
-            trigger: "button"
+            trigger: "button",
+            ...(workSession ? { onProgress } : {})
           });
+        if (synchronized === true && workSession && loading && intent === loadIntent) {
+          builderWork?.update?.(workSession, {
+            title: window.RMLI18n.t("ui.auto.135b2e3c04b9"),
+            progress: 100
+          });
+        }
       } catch (error) {
         console.error(
           "[RML BUILDER INTERNAL FAILURE] The explicit scanner button operation failed.",

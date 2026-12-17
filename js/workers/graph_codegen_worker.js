@@ -27,7 +27,7 @@ async function __rmlHydrateWorkerI18n() {
   if (__rmlWorkerI18nState.hydrated) return;
   try {
     const urls = [
-      `../../assets/i18n/en.json?v=${encodeURIComponent(GRAPH_CODEGEN_WORKER_MODULE_ID)}`,
+      `../../assets/i18n/en.json?v=${encodeURIComponent(GRAPH_CODEGEN_WORKER_MODULE_ID)}&wired-generic-types=1`,
       `../../assets/i18n/templates/en.json?v=${encodeURIComponent(GRAPH_CODEGEN_WORKER_MODULE_ID)}`
     ];
     for (const url of urls) {
@@ -780,7 +780,7 @@ async function ensureRuntime(
       "../catalog/mod_nodes.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&null-fallback=3&portable-types=1&i18n-rev=1"
     );
     importScripts(
-      "../catalog/csharp_nodes.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&i18n-rev=1"
+      "../catalog/csharp_nodes.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&i18n-rev=1&wired-generic-types=1"
     );
     importScripts(
       "../catalog/universal_performance_nodes.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&i18n-rev=1"
@@ -789,7 +789,7 @@ async function ensureRuntime(
       "../compiler/visual_csharp.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&i18n-rev=2"
     );
     importScripts(
-      "../catalog/api_nodes.js?v=1.25.04-export-folder-events&factory=49&schema=4&portable-types=1&specializations=2&inherited-demand=1&i18n-rev=1&stable-contract-index=1&integrity-certificate=1"
+      "../catalog/api_nodes.js?v=1.25.04-export-folder-events&factory=49&schema=4&portable-types=1&specializations=2&inherited-demand=1&i18n-rev=1&stable-contract-index=1&integrity-certificate=1&wired-generic-types=1&dynamic-type-publication=1"
     );
 
     if (
@@ -814,7 +814,7 @@ async function ensureRuntime(
     }
 
     importScripts(
-      "../graph/node_graph_codegen.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&portable-types=1&specializations=1&outline-optional=1&type-identity=2&language-type-adapter=7"
+      "../graph/node_graph_codegen.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&portable-types=1&specializations=1&outline-optional=1&type-identity=2&language-type-adapter=7&wired-generic-types=1"
     );
 
     if (

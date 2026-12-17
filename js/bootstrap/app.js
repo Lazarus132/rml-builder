@@ -5286,6 +5286,25 @@ function graphCodegenFindScannerRequirementContract(
   return null;
 }
 
+function graphRequirementNodeParameters(parameters, contract) {
+  const result =
+    parameters &&
+    typeof parameters === "object" &&
+    !Array.isArray(parameters)
+      ? structuredClone(parameters)
+      : {};
+  for (const [key, type] of Object.entries(contract?.wiredGenericBindings || {})) {
+    const binding = /^api(Owner)?Generic(\d+)$/.exec(key);
+    if (!binding || typeof type !== "string") continue;
+    const portId = binding[1] ? "ownerGeneric" + binding[2] : "generic" + binding[2];
+    const closedType = graphCodegenContractType(type);
+    if (closedType && closedType === graphCodegenContractType(contract.genericBindings?.[portId])) {
+      result[key] = type;
+    }
+  }
+  return result;
+}
+
 function graphCodegenCollectRequirement(
   requirements,
   value
@@ -5340,6 +5359,7 @@ function graphCodegenCollectRequirement(
   ) {
     return;
   }
+  const nodeParameters = graphRequirementNodeParameters(value.parameters, contract);
   const identity = [
     operatorId,
     graphCodegenContractSemanticKey(
@@ -5349,9 +5369,7 @@ function graphCodegenCollectRequirement(
       contract.stableContractId ||
       contract.signature || "",
     JSON.stringify(
-      graphCodegenCanonicalValue(
-        value.parameters || {}
-      )
+      graphCodegenCanonicalValue(nodeParameters)
     )
   ].join("\u0000");
   if (!requirements.has(identity)) {
@@ -5363,15 +5381,7 @@ function graphCodegenCollectRequirement(
         value.importRecovery?.unresolved ===
         true,
       availability: "pending",
-      nodeParameters:
-        value.parameters &&
-        typeof value.parameters ===
-          "object" &&
-        !Array.isArray(value.parameters)
-          ? structuredClone(
-              value.parameters
-            )
-          : {},
+      nodeParameters,
       inputPorts:
         (Array.isArray(contract.inputPorts)
           ? contract.inputPorts
@@ -6916,7 +6926,7 @@ function ensureGraphCodegenWorker() {
 
   const worker = new Worker(
     new URL(
-      "../workers/graph_codegen_worker.js?v=1.25.04-export-folder-events&null-fallback=3&portable-types=1&specializations=1&open-generic-identity=3&outline-optional=1&factory=49&type-identity=2&language-catalog-separation=11&stable-contract-index=1&integrity-certificate=1",
+      "../workers/graph_codegen_worker.js?v=1.25.04-export-folder-events&null-fallback=3&portable-types=1&specializations=1&open-generic-identity=3&outline-optional=1&factory=49&type-identity=2&language-catalog-separation=11&stable-contract-index=1&integrity-certificate=1&wired-generic-types=1&dynamic-type-publication=1",
       APP_SCRIPT_BASE_URL
     ),
     {
@@ -33054,13 +33064,10 @@ function projectRequiredCatalogNodes(
         continue;
       }
 
-      const nodeParameters =
-        node?.parameters &&
-        typeof node.parameters ===
-          "object" &&
-        !Array.isArray(node.parameters)
-          ? clone(node.parameters)
-          : {};
+      const nodeParameters = graphRequirementNodeParameters(
+        node.parameters,
+        apiContract
+      );
       const requirementKey = JSON.stringify({
         operatorId,
         apiContract:

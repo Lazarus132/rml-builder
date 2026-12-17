@@ -21,7 +21,7 @@
     "../compiler/visual_csharp.js?v=1.24.40-scanner-v2-only&i18n-rev=2"
   );
   const apiNodesUrl = moduleUrl(
-    "api_nodes.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&target-owner=8&factory=43&inherited-demand=1&type-authority=1&i18n-rev=1"
+    "api_nodes.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&target-owner=8&factory=43&inherited-demand=1&type-authority=1&i18n-rev=1&wired-generic-types=1&dynamic-type-publication=1"
   );
 
   let resolveRegistryReady;

@@ -2185,6 +2185,12 @@
         expertOnly: true,
         inputs: typeFallback.inputs,
         outputs: typeFallback.outputs,
+        apiCompileTimeTypeValue(node) {
+          const resolved = resolveStoredTypeContract(node, contracts);
+          return resolved.ok
+            ? contracts.emitTypeSyntax(resolved.typeRef, { global: false })
+            : "";
+        },
         parameters: [
           structuredEditorParameter(
             "typeRef",

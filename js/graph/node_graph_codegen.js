@@ -3101,7 +3101,7 @@ function apiCompositeBoundaryPortSpecification(
         : null;
     }
 
-    const definition = nodeDefinition(node);
+    const definition = nodeDefinition(node, documentValue);
     const definitionSpecifications =
       boundary.direction === "output"
         ? definition?.outputs || []
@@ -8171,17 +8171,76 @@ function resolveNodeDefinition(node) {
     return expandVariadicDefinition(node, definition);
   }
 
-function nodeDefinition(node) {
+function graphNodeWithWiredGenericTypes(
+    node,
+    definition,
+    documentValue = graph
+  ) {
+    const bindings = new Map();
+    const parameters = definition?.apiGenericBindingParameters;
+    if (
+      !node?.id || !parameters?.length ||
+      !Array.isArray(documentValue?.connections) ||
+      !Array.isArray(documentValue?.nodes)
+    ) {
+      return { node, bindings };
+    }
+
+    const activeDocument = documentValue === graph;
+    let connections = documentValue.connections;
+    if (activeDocument) {
+      ensureGraphConnectionLookups();
+      const incident = graphIncidentConnectionLookupCache.get(node.id);
+      if (!incident?.size) return { node, bindings };
+      connections = Array.from(incident, id => graphConnectionLookupCache.get(id));
+    }
+
+    for (const { portId, parameterKey } of parameters) {
+      const wire = connections.find(edge =>
+        edge?.toNode === node.id && edge.toPort === portId
+      );
+      if (!wire) continue;
+      const source = activeDocument
+        ? findGraphNode(wire.fromNode)
+        : documentValue.nodes.find(candidate => candidate.id === wire.fromNode);
+      const sourceDefinition = OPERATOR_DEFINITIONS[source?.operatorId];
+      if (
+        typeof sourceDefinition?.apiCompileTimeTypeValue !== "function" ||
+        !sourceDefinition.outputs?.some(port => port.id === wire.fromPort && port.type === "type")
+      ) {
+        continue;
+      }
+      const type = sourceDefinition.apiCompileTimeTypeValue(source);
+      if (type) bindings.set(parameterKey, type);
+    }
+    return {
+      node: bindings.size
+        ? { ...node, parameters: { ...node.parameters, ...Object.fromEntries(bindings) } }
+        : node,
+      bindings
+    };
+  }
+
+function nodeDefinition(node, documentValue = graph) {
     synchronizeGraphNodeDefinitionCacheEnvironment();
     if (!node || typeof node !== "object") {
       return resolveNodeDefinition(node || {});
     }
+    const operator = OPERATOR_DEFINITIONS[node.operatorId];
+    const wired = operator?.apiGenericBindingParameters?.length
+      ? graphNodeWithWiredGenericTypes(node, operator, documentValue)
+      : null;
+    const bindings = wired?.bindings;
+    const bindingKey = bindings?.size ? JSON.stringify([...bindings]) : "";
     const cached = graphNodeDefinitionCache.get(node);
-    if (cached !== undefined) {
-      return cached;
+    if (cached?.bindingKey === bindingKey) {
+      return cached.definition;
     }
-    const definition = resolveNodeDefinition(node);
-    graphNodeDefinitionCache.set(node, definition);
+    const resolved = resolveNodeDefinition(wired?.node || node);
+    const definition = bindings?.size
+      ? { ...resolved, apiWiredGenericBindings: bindings }
+      : resolved;
+    graphNodeDefinitionCache.set(node, { definition, bindingKey });
     return definition;
   }
 
@@ -11641,7 +11700,11 @@ function connectionProposal(
       fallbackConcreteTypeForPort(
         targetPort
       );
+    const changesApiBinding = targetPort?.definition?.apiGenericBindingParameters?.some(
+      row => row.portId === candidate.toPort
+    );
     const fixedTypeFastPath = Boolean(
+      !changesApiBinding &&
       currentAnalysis &&
       currentAnalysis.valid !== false &&
       bindings &&
@@ -11683,13 +11746,17 @@ function connectionProposal(
       };
     }
 
-    const inferred =
-      analyzeWithAutoVectors(
-        nextConnections,
-        currentAnalysis
-      );
-    const analysis =
-      inferred.analysis;
+    const previousGraph = graph;
+    let inferred;
+    try {
+      if (changesApiBinding) {
+        graph = { ...graph, connections: nextConnections };
+      }
+      inferred = analyzeWithAutoVectors(nextConnections, currentAnalysis);
+    } finally {
+      graph = previousGraph;
+    }
+    const analysis = inferred.analysis;
 
     return {
       valid: analysis.valid,
@@ -16364,7 +16431,15 @@ ${body}
       definition,
       extra = {}
     ) => ({
-      node,
+      node: definition?.apiWiredGenericBindings?.size
+        ? {
+            ...node,
+            parameters: {
+              ...node.parameters,
+              ...Object.fromEntries(definition.apiWiredGenericBindings)
+            }
+          }
+        : node,
       definition,
       graph,
       metadata,

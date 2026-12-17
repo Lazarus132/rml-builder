@@ -9306,7 +9306,8 @@ function portableApiContract(
   }
 
 function portableApiContractForNode(
-    node
+    node,
+    documentValue = graph
   ) {
     const definition =
       OPERATOR_DEFINITIONS[
@@ -9323,8 +9324,16 @@ function portableApiContractForNode(
       definition?.catalogGenerated === true &&
       definition?.unavailableApiContract !== true
     ) {
+      const { node: effectiveNode, bindings } =
+        graphNodeWithWiredGenericTypes(
+          node,
+          definition,
+          documentValue
+        );
       if (
         storedNodeContract &&
+        bindings.size === 0 &&
+        !storedNodeContract.wiredGenericBindings &&
         (
           definition
             .portableApiExecutableContract ===
@@ -9343,16 +9352,25 @@ function portableApiContractForNode(
           storedNodeContract
         );
       }
-      return portableApiContract(
+      const contract = portableApiContract(
         definition,
-        node
-      ) || (
-        storedNodeContract
-          ? nodeGraphClone(
-              storedNodeContract
-            )
-          : null
+        effectiveNode
       );
+      if (!contract) {
+        return storedNodeContract
+          ? nodeGraphClone(storedNodeContract)
+          : null;
+      }
+      if (bindings.size > 0) {
+        // Keep the authored type available when the wire is removed.
+        contract.wiredGenericBindings = Object.fromEntries(
+          [...bindings.keys()].map(parameterKey => [
+            parameterKey,
+            effectiveNode.parameters[parameterKey]
+          ])
+        );
+      }
+      return contract;
     }
 
     if (storedNodeContract) {
@@ -9427,7 +9445,7 @@ function serializableGraphView(source) {
       nodes: view.nodes.map(node => {
         const apiContract =
           node.kind === "operator"
-            ? portableApiContractForNode(node)
+            ? portableApiContractForNode(node, view)
             : null;
         return {
           ...cloneGraphOpaqueJsonFields(node, [
@@ -11309,6 +11327,75 @@ function rejectAcceptedGraphDocumentMutation(
       }) === true;
   }
 
+let graphGenericMetadataRequest = null;
+let graphGenericMetadataCheckpoint = null;
+let graphGenericMetadataQueued = false;
+
+function scheduleGraphGenericTypeMetadataRefresh() {
+    const cache = graphPalettePagedDemandCache();
+    const graphDocument = bridge?.getExtensionStateReference?.(EXTENSION_NAME) ||
+      lastPersistedGraphReference;
+    if (!graphDocument?.active || typeof cache?.ensureGenericTypeMetadata !== "function") {
+      return null;
+    }
+    const revision = String(cache.revision || "");
+    const previousRevision = Number(window.__RMLNodeDefinitionRevision) || 0;
+    if (
+      graphGenericMetadataCheckpoint?.document === graphDocument &&
+      graphGenericMetadataCheckpoint.revision === revision &&
+      graphGenericMetadataCheckpoint.definitionRevision === previousRevision
+    ) {
+      return graphGenericMetadataRequest;
+    }
+    if (graphGenericMetadataRequest) {
+      graphGenericMetadataQueued = true;
+      return graphGenericMetadataRequest;
+    }
+
+    graphGenericMetadataCheckpoint = {
+      document: graphDocument,
+      revision,
+      definitionRevision: previousRevision
+    };
+    const projectEpoch = builderProjectEpoch;
+    graphGenericMetadataRequest = Promise.resolve()
+      .then(() => cache.ensureGenericTypeMetadata())
+      .then(result => {
+        if (
+          projectEpoch !== builderProjectEpoch || !graph?.active ||
+          !(result?.metadataChanged || Number(result?.loaded) > 0 ||
+            previousRevision !== (Number(window.__RMLNodeDefinitionRevision) || 0))
+        ) {
+          return false;
+        }
+        graphNodeDefinitionCache = new WeakMap();
+        currentAnalysis = null;
+        if (runtimeGraphViewActive) {
+          resetGraphRenderCaches({ capturePresentation: true });
+          renderGraphNodesAndWires();
+          renderGraphInspector();
+        }
+        scheduleAcceptedGraphPersistenceAfterPaint({
+          refreshGeneratedOutput: true,
+          refreshCompositeActions: true,
+          mutationClass: "topology"
+        });
+        return true;
+      })
+      .catch(error => {
+        console.warn("[RML Builder] Generic type metadata could not be refreshed.", error);
+        return false;
+      })
+      .finally(() => {
+        graphGenericMetadataRequest = null;
+        if (graphGenericMetadataQueued) {
+          graphGenericMetadataQueued = false;
+          scheduleGraphGenericTypeMetadataRefresh();
+        }
+      });
+    return graphGenericMetadataRequest;
+  }
+
 function completeGraphPersistenceEffects(
     refreshGeneratedOutput,
     refreshCompositeActions
@@ -11321,7 +11408,17 @@ function completeGraphPersistenceEffects(
       refreshVisibleSavedApiCompositeUpdateActions();
     }
     if (refreshGeneratedOutput) {
-      scheduleGeneratedOutputRefresh();
+      const metadataRefresh = scheduleGraphGenericTypeMetadataRefresh();
+      if (metadataRefresh) {
+        const projectEpoch = builderProjectEpoch;
+        void metadataRefresh.then(changed => {
+          if (!changed && projectEpoch === builderProjectEpoch) {
+            scheduleGeneratedOutputRefresh();
+          }
+        });
+      } else {
+        scheduleGeneratedOutputRefresh();
+      }
     }
   }
 
@@ -34535,7 +34632,8 @@ function clearResolvedImportRecoveryMarkers(
         ) ===
           savedApiContractSemanticKey(
             portableApiContractForNode(
-              node
+              node,
+              candidate
             )
           )
       ) {
@@ -42882,6 +42980,9 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
     let opened = false;
     let renderedOptions = [];
     let activeIndex = -1;
+    let catalogRequest = null;
+    let catalogMatches = null;
+    let selectionRevision = 0;
 
     const toggleText = () => localizedStructuredCSharpText(
       opened
@@ -42920,7 +43021,15 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
       if (scroll) activeOption.scrollIntoView({ block: "nearest" });
     };
 
+    const cancelCatalogRequest = () => {
+      if (!catalogRequest) return;
+      clearTimeout(catalogRequest.timer);
+      catalogRequest.controller.abort();
+      catalogRequest = null;
+    };
+
     const close = () => {
+      cancelCatalogRequest();
       if (!opened) return;
       opened = false;
       input.removeAttribute("aria-activedescendant");
@@ -42928,19 +43037,35 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
       syncExpandedState();
     };
 
-    const choose = value => {
+    const choose = async (value, operatorId) => {
+      const revision = ++selectionRevision;
+      const previousText = input.value;
+      close();
+      const cache = operatorId ? graphPalettePagedDemandCache() : null;
+      if (typeof cache?.ensureOperators === "function") {
+        try {
+          await cache.ensureOperators([operatorId], { allowFullFallback: false });
+        } catch {
+          // A C# type name remains usable without Scanner metadata.
+        }
+      }
+      if (
+        revision !== selectionRevision ||
+        input.value !== previousText ||
+        !wrapper.isConnected
+      ) return;
+      const restoreFocus = wrapper.contains(document.activeElement);
       input.value = String(value ?? "");
       input.dispatchEvent(new Event("input", { bubbles: true }));
       close();
-      input.focus({ preventScroll: true });
+      if (restoreFocus && input.isConnected) input.focus({ preventScroll: true });
     };
 
-    const renderOptions = () => {
-      const matches = rankedCSharpTypeSuggestions(
-        suggestions,
-        input.value,
-        18
-      );
+    const renderOptions = (matches, {
+      catalogTypes,
+      searching = false,
+      preferredValue = input.value
+    } = {}) => {
       list.replaceChildren();
       renderedOptions = [];
       activeIndex = -1;
@@ -42950,8 +43075,12 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
         const empty = document.createElement("div");
         empty.className = "rml-csharp-type-empty";
         empty.textContent = localizedStructuredCSharpText(
-          "csharp.form.type_suggestions_empty",
-          "No matching known type. The typed C# type remains valid."
+          searching
+            ? "csharp.form.type_suggestions_loading"
+            : "csharp.form.type_suggestions_empty",
+          searching
+            ? "Searching the scanner catalog for C# types…"
+            : "No matching suggestion. You can enter the full C# type name."
         );
         list.appendChild(empty);
         return;
@@ -42965,13 +43094,15 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
         option.setAttribute("aria-selected", "false");
         option.textContent = value;
         option.title = value;
+        const operatorId = !suggestions.includes(value) && catalogTypes?.get(value);
+        if (operatorId) option.dataset.catalogOperatorId = operatorId;
         option.addEventListener("pointerdown", event => {
           event.preventDefault();
         });
         option.addEventListener("click", event => {
           event.preventDefault();
           event.stopPropagation();
-          choose(value);
+          void choose(value, option.dataset.catalogOperatorId);
         });
         option.addEventListener("pointerenter", () => {
           setActiveIndex(index, false);
@@ -42981,15 +43112,84 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
       });
 
       const exactIndex = matches.findIndex(value =>
-        value.toLocaleLowerCase() === input.value.trim().toLocaleLowerCase()
+        value.toLocaleLowerCase() === preferredValue.trim().toLocaleLowerCase()
       );
       if (exactIndex >= 0) setActiveIndex(exactIndex, false);
     };
 
+    const refreshOptions = () => {
+      const query = input.value.trim().toLocaleLowerCase();
+      const localMatches = rankedCSharpTypeSuggestions(suggestions, query);
+      const hasLocalExactMatch = localMatches.some(value => {
+        const type = value.toLocaleLowerCase();
+        const shortName = type.slice(Math.max(type.lastIndexOf("."), type.lastIndexOf("+")) + 1);
+        return type === query || shortName === query;
+      });
+      const cache = query.length >= 3 && !hasLocalExactMatch
+        ? graphPalettePagedDemandCache()
+        : null;
+      const revision = String(cache?.revision || "");
+      const key = cache ? `${revision}\u0000${query}` : "";
+      if (catalogRequest?.key !== key) cancelCatalogRequest();
+      if (!cache) {
+        renderOptions(localMatches);
+        return;
+      }
+      const renderCatalogMatches = catalogTypes => {
+        const preferredValue = renderedOptions[activeIndex]?.textContent || input.value;
+        renderOptions(
+          rankedCSharpTypeSuggestions([...suggestions, ...catalogTypes.keys()], query),
+          { catalogTypes, preferredValue }
+        );
+      };
+      if (catalogMatches?.key === key) {
+        renderCatalogMatches(catalogMatches.types);
+        return;
+      }
+      renderOptions(localMatches, { searching: true });
+      if (catalogRequest) return;
+
+      const controller = new AbortController();
+      const request = { key, controller, timer: null };
+      catalogRequest = request;
+      request.timer = setTimeout(async () => {
+        const isCurrent = () => catalogRequest === request && opened && wrapper.isConnected &&
+          input.value.trim().toLocaleLowerCase() === query;
+        if (!isCurrent()) return;
+        let result;
+        try {
+          result = await cache.queryPalette({
+            query,
+            group: "API · Types & Enums",
+            showAdvanced: true,
+            limit: 18,
+            signal: controller.signal
+          });
+        } catch {
+          // Keep the local results when a lookup is cancelled or unavailable.
+        }
+        if (!isCurrent()) return;
+        catalogRequest = null;
+        if (!result || String(cache.revision || "") !== revision) {
+          renderOptions(localMatches);
+          return;
+        }
+        const types = new Map();
+        for (const { definition, operatorId } of result.entries || []) {
+          const type = String(definition?.catalogType || "").trim();
+          if (definition?.apiMemberKind === "type" && type && type.length <= 260 && operatorId) {
+            types.set(type, operatorId);
+          }
+        }
+        catalogMatches = { key, types };
+        renderCatalogMatches(types);
+      }, 225);
+    };
+
     const open = preferredIndex => {
-      renderOptions();
       opened = true;
       syncExpandedState();
+      refreshOptions();
       if (renderedOptions.length > 0) {
         setActiveIndex(
           preferredIndex === "last"
@@ -43002,11 +43202,9 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
     };
 
     input.addEventListener("input", () => {
-      if (!opened) {
-        open();
-      } else {
-        renderOptions();
-      }
+      selectionRevision += 1;
+      if (!opened) open();
+      else refreshOptions();
     });
 
     input.addEventListener("keydown", event => {
@@ -43031,7 +43229,8 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
         setActiveIndex(renderedOptions.length - 1);
       } else if (opened && event.key === "Enter" && activeIndex >= 0) {
         event.preventDefault();
-        choose(renderedOptions[activeIndex].textContent);
+        const option = renderedOptions[activeIndex];
+        void choose(option.textContent, option.dataset.catalogOperatorId);
       } else if (opened && event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -43041,15 +43240,24 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
       }
     });
 
+    toggle.addEventListener("pointerdown", event => {
+      // Keep input focus so the dropdown cannot close before the toggle click.
+      if (event.button === 0) event.preventDefault();
+    });
+
     toggle.addEventListener("click", event => {
       event.preventDefault();
       event.stopPropagation();
-      if (opened) close();
-      else open();
+      if (opened) {
+        close();
+        return;
+      }
+      open();
       input.focus({ preventScroll: true });
     });
 
-    wrapper.addEventListener("focusout", () => {
+    wrapper.addEventListener("focusout", event => {
+      if (event.relatedTarget instanceof Node && wrapper.contains(event.relatedTarget)) return;
       queueMicrotask(() => {
         if (!wrapper.contains(document.activeElement)) close();
       });
@@ -44257,6 +44465,20 @@ function appendParameterControl(
       if (specification.inspectorHidden === true) {
         continue;
       }
+      const genericBinding = definition.apiGenericBindingParameters?.find(
+        binding => binding.parameterKey === specification.key
+      );
+      const wiredType = definition.apiWiredGenericBindings?.get(specification.key);
+      if (wiredType) {
+        const summary = document.createElement("p");
+        summary.className = "rml-csharp-structured-status";
+        summary.textContent = window.RMLI18n.format(
+          "api.catalog.parameter.wired_compile_time_type",
+          { name: genericBinding.name, type: wiredType }
+        );
+        card.appendChild(summary);
+        continue;
+      }
       if (
         (
           specification.key ===
@@ -45035,6 +45257,13 @@ function appendParameterControl(
         );
       } else if (specification.editorOnly !== true) {
         label.appendChild(control);
+        if (genericBinding) {
+          appendCSharpTypeSuggestions(
+            control,
+            csharpStructuredTypeSuggestions(),
+            `${node.id}-${specification.key}`
+          );
+        }
       }
 
       if (
@@ -51651,6 +51880,10 @@ function planPreservedCatalogOperatorsForImport(
           );
           continue;
         }
+        const nodeParameters = graphRequirementNodeParameters(
+          node.parameters,
+          contract
+        );
         let plan = plans.get(
           specializationKey
         );
@@ -51660,14 +51893,7 @@ function planPreservedCatalogOperatorsForImport(
             semanticKey,
             specializationKey,
             apiContract: contract,
-            nodeParameters:
-              node?.parameters &&
-              typeof node.parameters === "object" &&
-              !Array.isArray(node.parameters)
-                ? nodeGraphClone(
-                    node.parameters
-                  )
-                : {},
+            nodeParameters,
             inputPorts,
             outputPorts,
             nodeCount: 0,
@@ -51682,15 +51908,7 @@ function planPreservedCatalogOperatorsForImport(
         plan.nodeReferences.push({
           path,
           nodeId: String(node?.id || ""),
-          nodeParameters:
-            node?.parameters &&
-            typeof node.parameters ===
-              "object" &&
-            !Array.isArray(node.parameters)
-              ? nodeGraphClone(
-                  node.parameters
-                )
-              : {}
+          nodeParameters
         });
         planByNodeId.set(
           String(node?.id || ""),
@@ -52654,39 +52872,25 @@ function restorePreservedGraphCatalogOperators(
         if (
           node?.kind !== "operator" ||
           !operatorId ||
-          (
-            Math.max(
-              0,
-              Number(
-                contract?.schemaVersion
-              ) || 0
-            ) >= 4 &&
-            (
-              !existingDefinition ||
-              executablePortableDefinitionMatchesContract(
-                operatorId,
-                existingDefinition,
-                contract,
-                node?.parameters || {}
-              )
-            )
-          ) ||
-          (
-            existingDefinition &&
-            existingDefinition
-              .unavailableApiContract !==
-                true &&
-            executablePortableDefinitionMatchesContract(
-              operatorId,
-              existingDefinition,
-              contract,
-              node?.parameters || {}
-            )
-          ) ||
-          !String(
-            contract?.ownerType || ""
-          ).trim() ||
+          !String(contract?.ownerType || "").trim() ||
           !String(contract?.kind || "").trim()
+        ) {
+          continue;
+        }
+        const nodeParameters = graphRequirementNodeParameters(
+          node.parameters,
+          contract
+        );
+        const hasExecutableDefinition = executablePortableDefinitionMatchesContract(
+          operatorId,
+          existingDefinition,
+          contract,
+          nodeParameters
+        );
+        const hasDirectContractSchema = Number(contract.schemaVersion) >= 4;
+        if (
+          (hasDirectContractSchema && (!existingDefinition || hasExecutableDefinition)) ||
+          (hasExecutableDefinition && existingDefinition.unavailableApiContract !== true)
         ) {
           continue;
         }
@@ -52707,8 +52911,7 @@ function restorePreservedGraphCatalogOperators(
             semanticKey,
             specializationKey,
             apiContract: contract,
-            nodeParameters:
-              node.parameters || {},
+            nodeParameters,
             inputPorts: new Set(
               (Array.isArray(
                 contract.inputPorts
@@ -53038,7 +53241,7 @@ function graphCatalogContractIssues(
             ? node.apiContract
             : null;
         const currentContract =
-          portableApiContractForNode(node);
+          portableApiContractForNode(node, candidate);
         const catalogNode =
           operatorId.startsWith("api.") ||
           definition?.catalogGenerated ===
@@ -54301,6 +54504,7 @@ function handleApiNodeFactoryReady() {
       activeCatalogTransitionRequiresGraphReconciliation();
     graphCatalogGateSettled = true;
     graphCatalogGateError = null;
+    scheduleGraphGenericTypeMetadataRefresh();
 
     const catalogReady =
       refreshPresentation
@@ -54569,6 +54773,10 @@ async function initializeImmediately() {
     window.addEventListener(
       "rml-api-node-factory-ready",
       handleApiNodeFactoryReady
+    );
+    window.addEventListener(
+      "rml-api-dynamic-port-types-ready",
+      forceCurrentGraphCatalogPresentationRefresh
     );
     document.addEventListener(
       "rml-catalog:loaded",
