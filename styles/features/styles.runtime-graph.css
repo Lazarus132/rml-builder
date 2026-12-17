@@ -2987,6 +2987,65 @@ button.rml-graph-navigation-level:disabled {
   color: #ffb2b2;
 }
 
+.rml-graph-generic-guidance {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  margin: 2px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-left: 2px solid #76c6ff;
+  border-radius: 6px;
+  background: rgba(118, 198, 255, .055);
+  color: var(--muted);
+  font-size: calc(10px * var(--rml-ux-text-scale, 1));
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.rml-graph-generic-guidance > :is(p, ul, small) {
+  margin: 0;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.rml-graph-generic-guidance > .rml-graph-generic-role {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.rml-graph-generic-rules {
+  display: grid;
+  gap: 5px;
+}
+
+.rml-graph-generic-rules small {
+  color: inherit;
+  font-size: inherit;
+}
+
+.rml-graph-generic-tag {
+  display: inline-block;
+  margin-inline-end: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(118, 198, 255, .13);
+  color: #76c6ff;
+  font-size: .86em;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.rml-graph-generic-status:not([hidden]) {
+  padding-block-start: 5px;
+  border-block-start: 1px solid var(--line);
+}
+
+.rml-graph-generic-status.error {
+  color: #ffb2b2;
+}
+
 @container rml-csharp-structured-editor (max-width: 440px) {
   .rml-csharp-structured-row.parameter {
     grid-template-columns: minmax(0, 1fr) 28px;

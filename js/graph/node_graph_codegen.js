@@ -8259,20 +8259,34 @@ function graphSourceForGenericTypeInput(context, nodeId, portId) {
     return null;
   }
 
-function graphInputHasApiGenericBinding(node, portId) {
-    if (!node) return false;
+function graphApiGenericInputBinding(node, portId, { resolveDefinition = true } = {}) {
+    if (!node) return null;
+    let context = null;
     if (node.operatorId === "container.apiComposite") {
       const leaf = graphPortThroughComposite(
         activeGraphGenericTypeContext() || { document: graph },
         node.id, portId, "input"
       );
-      if (!leaf) return false;
+      if (!leaf) return null;
       node = leaf.node;
       portId = leaf.portId;
+      context = leaf.context;
     }
-    return OPERATOR_DEFINITIONS[node.operatorId]?.apiGenericBindingParameters?.some(
+    const binding = OPERATOR_DEFINITIONS[node.operatorId]?.apiGenericBindingParameters?.find(
       row => row.portId === portId
-    ) === true;
+    );
+    if (!binding) return null;
+    return {
+      node,
+      binding,
+      definition: resolveDefinition
+        ? nodeDefinition(node, context?.document || graph, context)
+        : null
+    };
+  }
+
+function graphInputHasApiGenericBinding(node, portId) {
+    return graphApiGenericInputBinding(node, portId, { resolveDefinition: false }) !== null;
   }
 
 function graphNodeWithWiredGenericTypes(

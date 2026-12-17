@@ -10887,7 +10887,7 @@
         .filter(value => value.name);
     }
 
-    function genericBindingType(
+    function genericBindingValue(
       node,
       prefix,
       position
@@ -10907,7 +10907,11 @@
         node?.parameters?.[parameterKey] ??
         savedBinding ??
         "";
-      const text = String(raw || "").trim();
+      return String(raw || "").trim();
+    }
+
+    function genericBindingType(node, prefix, position) {
+      const text = genericBindingValue(node, prefix, position);
       if (!text) return "";
       const registered =
         getTypeInformation(text);
@@ -10944,77 +10948,176 @@
       ];
     }
 
-    function genericBindingSatisfiesConstraints(
+    function existingConstraintGraphType(csType) {
+      return graphTypeByCs.get(csType) ||
+        graphTypeByNormalizedCs.get(normalizeTypeForLookup(csType));
+    }
+
+    function catalogClassConstraintMatch(selected, constraint, selectedReference) {
+      const constraintRow = catalogRowForType(constraint);
+      if (constraintRow?.kind !== "class") return null;
+      if (selectedReference === false ||
+          catalogRowForType(selected)?.kind === "interface") {
+        return false;
+      }
+
+      const seen = new Set();
+      const constraintShape = genericTypeShape(constraint);
+      let candidate = selected;
+      while (candidate && !seen.has(candidate)) {
+        if (portableCsTypesEqual(candidate, constraint)) return true;
+        if (portableCsTypesEqual(candidate, "System.Object") ||
+            (constraintShape && genericTypeShape(candidate) === constraintShape)) {
+          return false;
+        }
+        seen.add(candidate);
+        const row = catalogRowForType(candidate);
+        if (!row?.baseType) return null;
+        candidate = substituteGenericTypeParameters(
+          row.baseType,
+          genericTypeSubstitutions(row.fullName, candidate)
+        );
+      }
+      return null;
+    }
+
+    function genericBindingConstraintIssue(
       row,
       selected,
-      substitutions
+      substitutions,
+      advisory = false
     ) {
-      const selectedGraph =
-        graphTypeFor(selected);
-      const selectedInformation =
-        getTypeInformation(selectedGraph);
-      const selectedRow =
-        catalogRowForType(selected);
-      const referenceType =
-        selectedInformation
-          ?.referenceType === true;
-      if (
-        row?.referenceTypeConstraint === true &&
-        !referenceType
-      ) {
-        return false;
-      }
-      if (
-        row?.valueTypeConstraint === true &&
-        referenceType
-      ) {
-        return false;
-      }
-      if (
-        row?.defaultConstructorConstraint === true &&
-        referenceType &&
-        selectedRow?.isAbstract === true
-      ) {
-        return false;
-      }
-      for (const template of
-        Array.isArray(row?.constraints)
-          ? row.constraints
-          : []) {
-        const constraint =
-          substituteGenericTypeParameters(
-            template,
-            substitutions
-          );
-        if (
-          !constraint ||
-          isOpenTypeExpression(constraint) ||
-          isGenericParameterName(constraint)
-        ) {
-          return false;
-        }
-        if (
-          portableCsTypesEqual(
-            selected,
-            constraint
+      const graphTypeLookup =
+        advisory ? existingConstraintGraphType : graphTypeFor;
+      const selectedGraph = graphTypeLookup(selected);
+      const selectedInformation = getTypeInformation(selectedGraph);
+      const selectedRow = catalogRowForType(selected);
+      const knownValueType = looksLikeValueType(selected) ||
+        enumTypeNames.has(selected);
+      const hasTypeEvidence =
+        Boolean(selectedRow || knownGraphTypes.has(selected) || knownValueType);
+      const referenceType = !advisory
+        ? selectedInformation?.referenceType === true
+        : hasTypeEvidence ? !knownValueType && (
+            selectedInformation?.referenceType === true ||
+            selectedRow?.kind === "class" ||
+            selectedRow?.kind === "interface" ||
+            selectedRow?.kind === "static-class"
           )
-        ) {
+        : null;
+      let uncertain = advisory && !hasTypeEvidence
+        ? { status: "unknown", reason: "unknown-type" }
+        : null;
+      if (
+        advisory && (
+          selected === "System.Void" ||
+          selectedRow?.kind === "static-class" ||
+          (selectedRow?.isByRefLike === true && row?.allowsByRefLike !== true)
+        )
+      ) {
+        return { status: "invalid", reason: "invalid-type" };
+      }
+      if (row?.referenceTypeConstraint === true && referenceType === false) {
+        return { status: "invalid", reason: "reference-type" };
+      }
+      if (advisory && row?.unmanagedTypeConstraint === true && referenceType === true) {
+        return { status: "invalid", reason: "unmanaged-type" };
+      }
+      if (row?.valueTypeConstraint === true &&
+          (referenceType === true || (advisory && /^System\.Nullable</.test(selected)))) {
+        return { status: "invalid", reason: "value-type" };
+      }
+      if (advisory && row?.unmanagedTypeConstraint === true) {
+        const knownUnmanagedType = enumTypeNames.has(selected) ||
+          /^System\.(Boolean|Byte|SByte|Int16|UInt16|Int32|UInt32|Int64|UInt64|IntPtr|UIntPtr|Single|Double|Decimal|Char)$/.test(selected);
+        if (!knownUnmanagedType) uncertain = { status: "unknown", reason: "unmanaged-type" };
+      }
+      if (row?.defaultConstructorConstraint === true && referenceType === true) {
+        if (selectedRow?.isAbstract === true || (advisory && selectedRow?.kind === "interface")) {
+          return { status: "invalid", reason: "abstract-constructor" };
+        }
+        if (advisory && selectedRow?.hasPublicParameterlessConstructor === false) {
+          return { status: "invalid", reason: "missing-constructor" };
+        }
+        if (advisory && selectedRow?.hasPublicParameterlessConstructor !== true) {
+          uncertain = { status: "unknown", reason: "missing-constructor" };
+        }
+      }
+      for (const template of Array.isArray(row?.constraints) ? row.constraints : []) {
+        const constraint = substituteGenericTypeParameters(template, substitutions);
+        if (!constraint || isOpenTypeExpression(constraint) ||
+            isGenericParameterName(constraint)) {
+          return { status: "dependent", reason: "unbound-parameter", constraint };
+        }
+        if (portableCsTypesEqual(selected, constraint) || (advisory && (
+          portableCsTypesEqual(constraint, "System.Object") ||
+          (referenceType === false && portableCsTypesEqual(constraint, "System.ValueType"))
+        ))) {
           continue;
         }
-        const constraintGraph =
-          graphTypeFor(constraint);
-        if (
-          !constraintGraph ||
-          !Array.isArray(
-            selectedInformation?.assignableTo
-          ) ||
-          !selectedInformation.assignableTo
-            .includes(constraintGraph)
-        ) {
-          return false;
+        const constraintGraph = graphTypeLookup(constraint);
+        if (constraintGraph && selectedInformation?.assignableTo?.includes(constraintGraph)) {
+          continue;
+        }
+        if (advisory) {
+          const matches = catalogClassConstraintMatch(selected, constraint, referenceType);
+          if (matches === true) continue;
+          if (matches === null) {
+            uncertain = { status: "unknown", reason: "constraint-type", constraint };
+            continue;
+          }
+        }
+        return { status: "invalid", reason: "constraint-type", constraint };
+      }
+      return uncertain;
+    }
+
+    function genericBindingSatisfiesConstraints(row, selected, substitutions) {
+      return !genericBindingConstraintIssue(row, selected, substitutions);
+    }
+
+    function evaluateApiGenericBinding(rows, node, parameterKey, candidate) {
+      const row = rows.find(value =>
+        genericBindingParameterKey(value.prefix, value.position) === parameterKey
+      );
+      if (!row) return { status: "unknown", reason: "invalid-type" };
+      const effectiveNode = candidate === undefined
+        ? node
+        : { ...node, parameters: { ...node?.parameters, [parameterKey]: candidate ?? "" } };
+      const substitutions = new Map();
+      const parametersByName = new Map();
+      for (const parameter of rows) {
+        if (row.prefix === "ownerGeneric" && parameter.prefix !== "ownerGeneric") continue;
+        parametersByName.set(parameter.name, parameter);
+        substitutions.set(parameter.name,
+          genericBindingType(effectiveNode, parameter.prefix, parameter.position));
+      }
+      const selected = substitutions.get(row.name);
+      if (!selected && genericBindingValue(effectiveNode, row.prefix, row.position)) {
+        return { status: "invalid", reason: "invalid-type" };
+      }
+      for (const constraint of Array.isArray(row.constraints) ? row.constraints : []) {
+        const references = String(constraint).matchAll(
+          /(?:^|[<(,])\s*@?([A-Za-z_][A-Za-z0-9_]*)(?=\s*(?:$|[>,)\[?*]))/g
+        );
+        for (const [, name] of references) {
+          const dependency = parametersByName.get(name);
+          if (!dependency || name === row.name) continue;
+          const bound = substitutions.get(name);
+          const issue = bound
+            ? genericBindingConstraintIssue(dependency, bound, substitutions, true)
+            : null;
+          if (issue?.status === "unknown") {
+            return { status: "unknown", reason: "constraint-type", parameter: name, constraint: bound };
+          }
+          if (!bound || issue) {
+            return { status: "dependent", reason: "unbound-parameter", parameter: name, constraint };
+          }
         }
       }
-      return true;
+      if (!selected) return { status: "unknown", reason: "" };
+      return genericBindingConstraintIssue(row, selected, substitutions, true) ||
+        { status: "valid", reason: "" };
     }
 
     function apiDefinitionSpecialization(
@@ -11338,9 +11441,17 @@
               genericBindingParameterKey(
                 row.prefix,
                 row.position
-              )
+              ),
+            constraints: Object.freeze(Array.isArray(row.constraints) ? [...row.constraints] : []),
+            referenceTypeConstraint: row.referenceTypeConstraint === true,
+            valueTypeConstraint: row.valueTypeConstraint === true,
+            defaultConstructorConstraint: row.defaultConstructorConstraint === true,
+            unmanagedTypeConstraint: row.unmanagedTypeConstraint === true,
+            allowsByRefLike: row.allowsByRefLike === true
           }))
         );
+      definition.evaluateApiGenericBinding = (node, parameterKey, candidate) =>
+        evaluateApiGenericBinding(rows, node, parameterKey, candidate);
       definition.resolveApiSpecialization =
         node =>
           apiDefinitionSpecialization(

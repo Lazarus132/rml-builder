@@ -1,6 +1,6 @@
 (() => {
   "use strict";
-  const VERSION = "1.25.00-canonical-type-reconciliation-startup-recovery-catalog-authority-2-wired-generic-types-1-type-suggestions-2";
+  const VERSION = "1.25.00-canonical-type-reconciliation-startup-recovery-catalog-authority-2-wired-generic-types-1-type-suggestions-2-generic-type-guidance-1";
   const STORAGE_KEY = "rml-builder-language-v1";
   const state = { language: localStorage.getItem(STORAGE_KEY) || "en", fallback: {}, active: {}, previousCatalog: {}, manifest: null, ready: null, catalogs: new Map(), reverseCatalogs: new WeakMap() };
   const norm = value => String(value ?? "").replace(/\s+/g, " ").trim();

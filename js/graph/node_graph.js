@@ -28,7 +28,7 @@
     "node_graph_registry.js?v=1.25.00-canonical-type-reconciliation-startup-recovery",
     "../catalog/csharp_nodes.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&i18n-rev=1&wired-generic-types=1",
     "node_graph_type_migration.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&type-migration=3&portable-types=2",
-    "node_graph_codegen.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&outline-optional=1&wired-generic-types=1&composite-generic-wires=2&wire-point-refresh=1"
+    "node_graph_codegen.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&outline-optional=1&wired-generic-types=1&composite-generic-wires=2&wire-point-refresh=1&generic-type-guidance=1"
   ];
 
   if (
@@ -85,7 +85,7 @@
     const link = document.createElement("link");
     link.rel = "stylesheet";
     link.href = new URL(
-      "../../styles/features/styles.runtime-graph.css?v=1.25.00-canonical-type-reconciliation-startup-recovery",
+      "../../styles/features/styles.runtime-graph.css?v=1.25.00-canonical-type-reconciliation-startup-recovery&generic-type-guidance=1",
       scriptUrl
     ).href;
     link.dataset.rmlStyleBundle = "runtime-graph";
@@ -107,19 +107,19 @@
       window.RMLClassStyles
         ? []
         : [
-            "../loaders/style_loader.js?v=1.25.00-canonical-type-reconciliation-startup-recovery"
+            "../loaders/style_loader.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&generic-type-guidance=1"
           ]
     ),
     "node_graph_registry.js?v=1.25.00-canonical-type-reconciliation-startup-recovery",
     "../catalog/csharp_nodes.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&i18n-rev=1&wired-generic-types=1",
     "node_graph_type_migration.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&type-migration=3&portable-types=2",
-    "node_graph_codegen.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&outline-optional=1&wired-generic-types=1&composite-generic-wires=2&wire-point-refresh=1",
+    "node_graph_codegen.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&outline-optional=1&wired-generic-types=1&composite-generic-wires=2&wire-point-refresh=1&generic-type-guidance=1",
     "runtime_bridge.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&status-runtime=4",
     "../workers/saved_api_composite_compare_worker.js?v=1.25.00-canonical-type-reconciliation-startup-recovery",
     "node_graph_composites.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&i18n-rev=2&composite-generic-wires=2&composite-wire-point-refresh=1",
-    "node_graph_custom_csharp.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&worker-null-fallback=3&i18n-rev=2&wired-generic-types=1&dynamic-type-publication=2&composite-generic-wires=2&wire-point-refresh=1",
+    "node_graph_custom_csharp.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&worker-null-fallback=3&i18n-rev=2&wired-generic-types=1&dynamic-type-publication=2&composite-generic-wires=2&wire-point-refresh=1&generic-type-guidance=1",
     "node_graph_guided.js?v=1-physical-modules-v748",
-    "node_graph_view.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&status-readiness=5&schema=4&i18n-rev=2&outline-optional=1&wired-generic-types=1&type-suggestions=2&type-suggestion-toggle=1&generic-type-metadata=1&dynamic-type-publication=2&composite-generic-wires=2&wire-point-refresh=1",
+    "node_graph_view.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&status-readiness=5&schema=4&i18n-rev=2&outline-optional=1&wired-generic-types=1&type-suggestions=2&type-suggestion-toggle=1&generic-type-metadata=1&dynamic-type-publication=2&composite-generic-wires=2&wire-point-refresh=1&generic-type-guidance=1",
     "graph_gpu_renderer.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&graph-wire-color=1",
     "node_graph_bootstrap.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&type-migration=1&portable-types=1&specializations=1"
   ];

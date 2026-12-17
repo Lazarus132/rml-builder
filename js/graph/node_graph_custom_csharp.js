@@ -2428,7 +2428,7 @@ function buildCustomCSharpFragmentInWorker(nodeId, source, parseResult, options)
     }
     const worker = new Worker(
       new URL(
-        "js/workers/graph_codegen_worker.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&outline-optional=1&factory=43&wired-generic-types=1&dynamic-type-publication=2&composite-generic-wires=2&wire-point-refresh=1",
+        "js/workers/graph_codegen_worker.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&outline-optional=1&factory=43&wired-generic-types=1&dynamic-type-publication=2&composite-generic-wires=2&wire-point-refresh=1&generic-type-guidance=1",
         document.baseURI
       ),
       { name: "rml-custom-csharp-builder" }
@@ -6260,7 +6260,7 @@ function prepareCustomCSharpEditorHost(
       hostWindow.document.createElement("link");
     stylesheet.rel = "stylesheet";
     stylesheet.href = new URL(
-      "styles/features/styles.runtime-graph.css?v=1.25.00-canonical-type-reconciliation-startup-recovery",
+      "styles/features/styles.runtime-graph.css?v=1.25.00-canonical-type-reconciliation-startup-recovery&generic-type-guidance=1",
       window.location.href
     ).href;
     hostWindow.document.head.appendChild(

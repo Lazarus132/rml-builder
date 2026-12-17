@@ -6926,7 +6926,7 @@ function ensureGraphCodegenWorker() {
 
   const worker = new Worker(
     new URL(
-      "../workers/graph_codegen_worker.js?v=1.25.04-export-folder-events&null-fallback=3&portable-types=1&specializations=1&open-generic-identity=3&outline-optional=1&factory=49&type-identity=2&language-catalog-separation=11&stable-contract-index=1&integrity-certificate=1&wired-generic-types=1&dynamic-type-publication=2&composite-generic-wires=2&wire-point-refresh=1",
+      "../workers/graph_codegen_worker.js?v=1.25.04-export-folder-events&null-fallback=3&portable-types=1&specializations=1&open-generic-identity=3&outline-optional=1&factory=49&type-identity=2&language-catalog-separation=11&stable-contract-index=1&integrity-certificate=1&wired-generic-types=1&dynamic-type-publication=2&composite-generic-wires=2&wire-point-refresh=1&generic-type-guidance=1",
       APP_SCRIPT_BASE_URL
     ),
     {

@@ -28146,6 +28146,16 @@ function createPortRow(
             )
       }`;
 
+    if (direction === "input" && concreteType === "type") {
+      const context = graphApiGenericInputBinding(node, spec.id);
+      if (context) {
+        const guidance = graphApiGenericBindingGuidance(context.node, context.definition, context.binding);
+        socket.title = [guidance.label, guidance.source, ...guidance.requirements, guidance.diagnostic]
+          .filter(Boolean).join("\n");
+        socket.setAttribute("aria-label", guidance.label);
+      }
+    }
+
     const reaction =
       RUNTIME_BEHAVIORS[
         spec.reaction
@@ -42949,6 +42959,227 @@ function csharpStructuredTypeSuggestions() {
     );
   }
 
+function graphApiGenericConstraintTypeLabel(type) {
+    return String(type || "").replaceAll("global::", "")
+      .replace(/\b(?:[A-Za-z_]\w*\.)+([A-Za-z_]\w*)/g, "$1");
+  }
+
+function graphApiGenericRequirements(binding, resolveConstraint = value => value) {
+    const requirementKeys = [];
+    if (binding.unmanagedTypeConstraint) requirementKeys.push("requires_unmanaged");
+    else if (binding.valueTypeConstraint) requirementKeys.push("requires_value");
+    if (binding.referenceTypeConstraint) requirementKeys.push("requires_reference");
+    const requirements = requirementKeys.map(key =>
+      window.RMLI18n.t(`api.catalog.generic.${key}`)
+    );
+    for (const constraint of binding.constraints || []) {
+      const type = graphApiGenericConstraintTypeLabel(resolveConstraint(constraint));
+      if (!type || String(constraint).replaceAll("global::", "") === "System.ValueType" &&
+        (binding.valueTypeConstraint || binding.unmanagedTypeConstraint)) continue;
+      requirements.push(window.RMLI18n.format("api.catalog.generic.requires_base", { type }));
+    }
+    if (binding.defaultConstructorConstraint && !binding.valueTypeConstraint && !binding.unmanagedTypeConstraint) {
+      requirements.push(window.RMLI18n.t("api.catalog.generic.requires_constructor"));
+    }
+    return requirements.length ? requirements : [window.RMLI18n.t("api.catalog.generic.requires_any")];
+  }
+
+function graphApiGenericBindingLabelKey(definition, binding) {
+    const determinesType = binding.prefix === "ownerGeneric" || definition.apiMemberKind === "type";
+    const rows = definition.apiGenericBindingParameters || [];
+    const visited = new Set();
+    const isComponent = row => {
+      if (visited.has(row)) return false;
+      visited.add(row);
+      for (const constraint of row.constraints || []) {
+        const type = String(constraint).replaceAll("global::", "").trim();
+        if (/^FrooxEngine\.Component(?:Base\s*(?:<|`1)|$)/.test(type)) return true;
+        const references = type.matchAll(/(?:^|[<(,])\s*@?([A-Za-z_]\w*)(?=\s*(?:$|[>,)\[?*]))/g);
+        for (const [, name] of references) {
+          const referenced = rows.find(candidate => candidate.name === name && candidate.prefix === row.prefix) ||
+            rows.find(candidate => candidate.name === name && candidate.prefix === "ownerGeneric");
+          if (referenced && isComponent(referenced)) return true;
+        }
+      }
+      return false;
+    };
+    if (isComponent(binding)) return determinesType ? "label_component_base" : "label_component";
+    const memberKind = definition.apiMemberKind;
+    const valueType = memberKind === "field-get" || memberKind === "property-get"
+      ? definition.apiReturnType
+      : memberKind === "field-set" || memberKind === "property-set"
+        ? definition.apiParameters?.at(-1)?.type
+        : "";
+    if (String(valueType || "").trim() === binding.name) return "label_value";
+    return determinesType ? "label_owner" : "label_method";
+  }
+
+function graphApiGenericBindingGuidance(node, definition, binding) {
+    const wiredBindings = definition.apiWiredGenericBindings;
+    const wiredType = wiredBindings?.get(binding.parameterKey);
+    const bindingRows = definition.apiGenericBindingParameters || [];
+    const effectiveParameters = () => wiredBindings?.size
+      ? { ...node.parameters, ...Object.fromEntries(wiredBindings) }
+      : node.parameters;
+    const labelFor = row => window.RMLI18n.format(
+      `api.catalog.generic.${graphApiGenericBindingLabelKey(definition, row)}`,
+      { name: row.name }
+    );
+    const prerequisite = name => {
+      const matching = bindingRows.filter(row => row !== binding && row.name === name);
+      return matching.find(row => row.prefix === binding.prefix) ||
+        matching.find(row => row.prefix === "ownerGeneric");
+    };
+    const requirementsForCurrent = () => graphApiGenericRequirements(binding, constraint => {
+      const row = prerequisite(String(constraint).trim());
+      return row ? effectiveParameters()?.[row.parameterKey] || labelFor(row) : constraint;
+    });
+    const evaluate = candidate => {
+      const effectiveNode = wiredBindings?.size
+        ? { ...node, parameters: effectiveParameters() }
+        : node;
+      return definition.evaluateApiGenericBinding?.(effectiveNode, binding.parameterKey, candidate);
+    };
+    const diagnose = candidate => {
+      const type = String(candidate || "").trim();
+      const result = evaluate(type);
+      const format = (key, values) => window.RMLI18n.format(`api.catalog.generic.${key}`, values);
+      if (result?.status === "dependent") {
+        const row = prerequisite(result.parameter);
+        const name = row ? labelFor(row) : result.parameter;
+        return { text: name ? format("dependent", { name }) : "", invalid: false };
+      }
+      if (!type) return { text: "", invalid: false };
+      if (result?.status === "valid") return { text: format("valid", { type }), invalid: false };
+      if (result?.status !== "invalid") return { text: format("unknown", { type }), invalid: false };
+
+      const translate = key => window.RMLI18n.t(`api.catalog.generic.${key}`);
+      const reasonKeys = {
+        "reference-type": "requires_reference",
+        "value-type": "requires_value",
+        "unmanaged-type": "requires_unmanaged",
+        "abstract-constructor": "invalid_constructor",
+        "missing-constructor": "invalid_constructor",
+        "invalid-type": "invalid_type"
+      };
+      const reason = result.reason === "constraint-type" && result.constraint
+        ? format("invalid_base", { type: graphApiGenericConstraintTypeLabel(result.constraint) })
+        : translate(reasonKeys[result.reason] || "invalid_type");
+      return { text: format("invalid", { type, reason }), invalid: true };
+    };
+
+    const diagnoseCurrent = () => diagnose(effectiveParameters()?.[binding.parameterKey]);
+    const diagnostic = diagnoseCurrent();
+    const labelKey = graphApiGenericBindingLabelKey(definition, binding);
+    const exampleCandidates = () => {
+      const parameters = effectiveParameters();
+      return [
+        ...bindingRows.map(row => parameters?.[row.parameterKey]),
+        ...(binding.constraints || []),
+        ...(labelKey === "label_component_base" || labelKey === "label_component" ? ["FrooxEngine.Component"] : []),
+        "System.Boolean", "System.Int32", "System.String", "System.Object",
+        "System.Collections.Generic.List<System.Object>"
+      ].filter(Boolean);
+    };
+    return {
+      label: labelFor(binding),
+      source: window.RMLI18n.format(
+        wiredType ? "api.catalog.parameter.wired_compile_time_type" : "api.catalog.generic.source_manual",
+        { name: binding.name, type: wiredType }
+      ),
+      role: window.RMLI18n.t(binding.prefix === "ownerGeneric" || definition.apiMemberKind === "type"
+        ? "api.catalog.generic.role_owner"
+        : "api.catalog.generic.role_method"
+      ),
+      requirements: requirementsForCurrent(),
+      requirementsForCurrent,
+      hints: (binding.constraints || []).map(constraint =>
+        graphApiGenericConstraintTypeLabel(constraint).split("<", 1)[0]
+      ).filter(Boolean),
+      diagnostic: diagnostic.text,
+      invalid: diagnostic.invalid,
+      wired: Boolean(wiredType),
+      evaluate,
+      diagnose,
+      diagnoseCurrent,
+      exampleCandidates
+    };
+  }
+
+function appendApiGenericBindingGuidance(host, guidance, input = null) {
+    const details = document.createElement("div");
+    details.className = "rml-graph-generic-guidance";
+    const source = document.createElement("small");
+    source.className = "rml-graph-generic-role";
+    source.textContent = guidance.source;
+    source.title = guidance.role;
+    const rules = document.createElement("div");
+    rules.className = "rml-graph-generic-rules";
+    let displayedRules = [];
+    const status = document.createElement("small");
+    status.className = "rml-graph-generic-status";
+    status.setAttribute("aria-live", "polite");
+    details.append(source, rules, status);
+    const examples = document.createElement("small");
+    examples.className = "rml-graph-generic-examples";
+    if (input) {
+      const manual = document.createElement("small");
+      manual.className = "rml-graph-generic-manual";
+      manual.textContent = window.RMLI18n.t("api.catalog.generic.manual_help");
+      status.id = makeId("generic-type-status");
+      rules.id = makeId("generic-type-rules");
+      input.setAttribute("aria-label", guidance.label);
+      input.setAttribute("aria-describedby", `${rules.id} ${status.id}`);
+      details.append(examples, manual);
+    }
+
+    const updateStatus = () => {
+      const result = input
+        ? guidance.diagnose(input.value)
+        : guidance.diagnoseCurrent();
+      status.textContent = result.text;
+      status.hidden = !result.text;
+      status.classList.toggle("error", result.invalid);
+      input?.setAttribute("aria-invalid", result.invalid ? "true" : "false");
+      return result.invalid;
+    };
+    const refresh = () => {
+      const requirements = guidance.requirementsForCurrent();
+      if (requirements.length !== displayedRules.length ||
+        requirements.some((rule, index) => rule !== displayedRules[index])) {
+        displayedRules = requirements;
+        rules.replaceChildren(...requirements.map(requirement => {
+          const line = document.createElement("small");
+          const separator = requirement.indexOf(" · ");
+          if (separator > 0) {
+            const tag = document.createElement("strong");
+            tag.className = "rml-graph-generic-tag";
+            tag.textContent = requirement.slice(0, separator);
+            line.append(tag, ` ${requirement.slice(separator + 3)}`);
+          } else {
+            line.textContent = requirement;
+          }
+          return line;
+        }));
+      }
+      updateStatus();
+      if (input) {
+        const matches = [...new Set(guidance.exampleCandidates())].filter(
+          candidate => guidance.evaluate(candidate)?.status === "valid"
+        ).slice(0, 3);
+        examples.hidden = matches.length === 0;
+        examples.textContent = matches.length
+          ? window.RMLI18n.format("api.catalog.generic.examples", { types: matches.join(", ") })
+          : "";
+      }
+    };
+
+    host.appendChild(details);
+    refresh();
+    input?.addEventListener("input", updateStatus);
+    return { updateStatus, refresh };
+  }
+
 function rankedCSharpTypeSuggestions(
     suggestions,
     query,
@@ -42995,7 +43226,28 @@ function rankedCSharpTypeSuggestions(
       .map(entry => entry.value);
   }
 
-function appendCSharpTypeSuggestions(input, suggestions, suffix) {
+function graphApiGenericSuggestions(suggestions, query, guidance, limit = 18) {
+    const boundedCandidates = rankedCSharpTypeSuggestions(suggestions, query, limit * 2);
+    if (!query) {
+      for (const hint of guidance.hints) {
+        boundedCandidates.unshift(...rankedCSharpTypeSuggestions(suggestions, hint, 6));
+      }
+      boundedCandidates.unshift(...guidance.exampleCandidates().filter(
+        candidate => guidance.evaluate(candidate)?.status === "valid"
+      ));
+    }
+    const valid = [];
+    const unverified = [];
+    for (const candidate of new Set(boundedCandidates)) {
+      const status = guidance.evaluate(candidate)?.status;
+      if (status === "valid") valid.push(candidate);
+      else if (status !== "invalid") unverified.push(candidate);
+      if (valid.length >= limit) break;
+    }
+    return { valid, unverified: unverified.slice(0, limit - valid.length) };
+  }
+
+function appendCSharpTypeSuggestions(input, suggestions, suffix, genericGuidance = null) {
     if (!(input instanceof HTMLInputElement)) return null;
 
     const listId = `rml-csharp-type-suggestions-${String(
@@ -43114,6 +43366,7 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
       const restoreFocus = wrapper.contains(document.activeElement);
       input.value = String(value ?? "");
       input.dispatchEvent(new Event("input", { bubbles: true }));
+      if (genericGuidance) input.dispatchEvent(new Event("change", { bubbles: true }));
       close();
       if (restoreFocus && input.isConnected) input.focus({ preventScroll: true });
     };
@@ -43174,9 +43427,15 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
       if (exactIndex >= 0) setActiveIndex(exactIndex, false);
     };
 
-    const refreshOptions = () => {
-      const query = input.value.trim().toLocaleLowerCase();
-      const localMatches = rankedCSharpTypeSuggestions(suggestions, query);
+    const matchesFor = (values, query) => {
+      if (!genericGuidance) return rankedCSharpTypeSuggestions(values, query);
+      const ranked = graphApiGenericSuggestions(values, query, genericGuidance);
+      return [...ranked.valid, ...ranked.unverified];
+    };
+
+    const refreshOptions = (showAlternatives = false) => {
+      const query = showAlternatives ? "" : input.value.trim().toLocaleLowerCase();
+      const localMatches = matchesFor(suggestions, query);
       const hasLocalExactMatch = localMatches.some(value => {
         const type = value.toLocaleLowerCase();
         const shortName = type.slice(Math.max(type.lastIndexOf("."), type.lastIndexOf("+")) + 1);
@@ -43195,7 +43454,7 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
       const renderCatalogMatches = catalogTypes => {
         const preferredValue = renderedOptions[activeIndex]?.textContent || input.value;
         renderOptions(
-          rankedCSharpTypeSuggestions([...suggestions, ...catalogTypes.keys()], query),
+          matchesFor([...suggestions, ...catalogTypes.keys()], query),
           { catalogTypes, preferredValue }
         );
       };
@@ -43243,11 +43502,11 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
       }, 225);
     };
 
-    const open = preferredIndex => {
+    const open = (preferredIndex, showAlternatives = false) => {
       opened = true;
       syncExpandedState();
-      refreshOptions();
-      if (renderedOptions.length > 0) {
+      refreshOptions(showAlternatives);
+      if (renderedOptions.length > 0 && preferredIndex !== null) {
         setActiveIndex(
           preferredIndex === "last"
             ? renderedOptions.length - 1
@@ -43260,7 +43519,7 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
 
     input.addEventListener("input", () => {
       selectionRevision += 1;
-      if (!opened) open();
+      if (!opened) open(genericGuidance ? null : undefined);
       else refreshOptions();
     });
 
@@ -43268,7 +43527,7 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         if (!opened) {
-          open(event.key === "ArrowUp" ? "last" : 0);
+          open(event.key === "ArrowUp" ? "last" : 0, Boolean(genericGuidance));
         } else if (renderedOptions.length > 0) {
           const direction = event.key === "ArrowDown" ? 1 : -1;
           setActiveIndex(
@@ -43288,6 +43547,10 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
         event.preventDefault();
         const option = renderedOptions[activeIndex];
         void choose(option.textContent, option.dataset.catalogOperatorId);
+      } else if (genericGuidance && event.key === "Enter") {
+        event.preventDefault();
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        close();
       } else if (opened && event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -43309,7 +43572,7 @@ function appendCSharpTypeSuggestions(input, suggestions, suffix) {
         close();
         return;
       }
-      open();
+      open(undefined, Boolean(genericGuidance));
       input.focus({ preventScroll: true });
     });
 
@@ -44517,6 +44780,8 @@ function appendParameterControl(
       const values = [...new Set([...(includeVoid ? ["void"] : []), ...VALUE_TYPES])];
       return values.map(value => ({ value, text: value === "void" ? window.RMLI18n.t("ui.visualFunctions.voidType") : graphTypeInspectorText(value) }));
     };
+    const genericGuidanceRefresh = [];
+    let genericSuggestions;
 
     for (const specification of specifications) {
       if (specification.inspectorHidden === true) {
@@ -44525,15 +44790,15 @@ function appendParameterControl(
       const genericBinding = definition.apiGenericBindingParameters?.find(
         binding => binding.parameterKey === specification.key
       );
-      const wiredType = definition.apiWiredGenericBindings?.get(specification.key);
-      if (wiredType) {
-        const summary = document.createElement("p");
-        summary.className = "rml-csharp-structured-status";
-        summary.textContent = window.RMLI18n.format(
-          "api.catalog.parameter.wired_compile_time_type",
-          { name: genericBinding.name, type: wiredType }
-        );
-        card.appendChild(summary);
+      const genericGuidance = genericBinding
+        ? graphApiGenericBindingGuidance(node, definition, genericBinding)
+        : null;
+      if (genericGuidance?.wired) {
+        const heading = document.createElement("strong");
+        heading.textContent = genericGuidance.label;
+        card.appendChild(heading);
+        const feedback = appendApiGenericBindingGuidance(card, genericGuidance);
+        genericGuidanceRefresh.push(feedback.refresh);
         continue;
       }
       if (
@@ -44717,6 +44982,7 @@ function appendParameterControl(
       const label =
         document.createElement("label");
       label.textContent =
+        genericGuidance?.label ||
         specification.label ||
         specification.key;
 
@@ -45000,8 +45266,16 @@ function appendParameterControl(
           );
       }
 
-      const update = () => {
+      if (genericGuidance && !genericSuggestions) {
+        genericSuggestions = csharpStructuredTypeSuggestions();
+      }
+      const genericFeedback = genericGuidance
+        ? appendApiGenericBindingGuidance(label, genericGuidance, control)
+        : null;
+      if (genericFeedback) genericGuidanceRefresh.push(genericFeedback.refresh);
 
+      const update = () => {
+        if (genericFeedback?.updateStatus()) return false;
         let value;
         const structuralListEntries =
           graphTypeList &&
@@ -45036,7 +45310,7 @@ function appendParameterControl(
                 specification.default
               ) || 0;
         } else {
-          value = control.value;
+          value = genericFeedback ? control.value.trim() : control.value;
         }
 
         const renamingVisualFunction =
@@ -45215,6 +45489,9 @@ function appendParameterControl(
         ) {
           renderGraphInspector();
         }
+        if (genericFeedback) {
+          for (const refresh of genericGuidanceRefresh) refresh();
+        }
         return true;
       };
 
@@ -45223,7 +45500,8 @@ function appendParameterControl(
         kind === "bool" ||
         kind === "select" ||
         graphTypeReference ||
-        graphTypeList
+        graphTypeList ||
+        genericFeedback
           ? "change"
           : "input",
         update
@@ -45314,16 +45592,18 @@ function appendParameterControl(
         );
       } else if (specification.editorOnly !== true) {
         label.appendChild(control);
-        if (genericBinding) {
+        if (genericGuidance) {
           appendCSharpTypeSuggestions(
             control,
-            csharpStructuredTypeSuggestions(),
-            `${node.id}-${specification.key}`
+            genericSuggestions,
+            `${node.id}-${specification.key}`,
+            genericGuidance
           );
         }
       }
 
       if (
+        !genericGuidance &&
         specification.help &&
         specification.editorOnly !== true
       ) {
