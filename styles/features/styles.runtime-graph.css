@@ -2726,6 +2726,36 @@ button.rml-graph-navigation-level:disabled {
   transform: rotate(180deg);
 }
 
+.rml-graph-whitespace-value {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+.rml-graph-whitespace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.rml-graph-inspector-card .rml-graph-whitespace-actions .button {
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+.rml-graph-whitespace-value [aria-invalid="true"] {
+  border-color: var(--danger, #f0798e);
+}
+
+.rml-graph-whitespace-value code {
+  overflow-wrap: anywhere;
+}
+
+.rml-graph-whitespace-value code:empty {
+  display: none;
+}
+
 .rml-csharp-type-options {
   position: static;
   display: grid;

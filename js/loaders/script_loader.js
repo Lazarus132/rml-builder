@@ -168,7 +168,7 @@
       dependencies: Object.freeze([]),
       files: Object.freeze([
         Object.freeze({
-          url: "../compiler/csharp14_roslyn.js?v=15-reference-transaction&compiler-target=11-r2",
+          url: "../compiler/csharp14_roslyn.js?v=15-reference-transaction&compiler-target=11-r2&roslyn-syntax-kind=1",
           ready: () =>
             typeof window.RMLCSharp14Roslyn?.validate === "function"
         }),
@@ -189,7 +189,7 @@
       dependencies: Object.freeze([]),
       files: Object.freeze([
         Object.freeze({
-          url: "../catalog/catalog_loader.js?v=1.25.04-export-folder-events&status-catalog=7&portable-types=1&specializations=2&inherited-demand=1&readiness-rev=2&i18n-rev=2&catalog-authority=14&integrity-certificate=1&demand-reuse=1&wired-generic-types=1&generic-type-metadata=1&dynamic-type-publication=2&composite-generic-wires=2&generic-type-guidance=1",
+          url: "../catalog/catalog_loader.js?v=1.25.04-export-folder-events&status-catalog=7&portable-types=1&specializations=2&inherited-demand=1&readiness-rev=2&i18n-rev=2&catalog-authority=14&integrity-certificate=1&demand-reuse=1&wired-generic-types=1&generic-type-metadata=1&dynamic-type-publication=2&composite-generic-wires=2&generic-type-guidance=1&roslyn-inspector=1&roslyn-syntax-kind=1&roslyn-token-edit=1&syntax-value=1",
           ready: () =>
             window.RMLCatalogImportGate?.moduleId ===
               SCRIPT_LOADER_MODULE_ID &&
@@ -243,7 +243,7 @@
               ?.version === 1
         }),
         Object.freeze({
-          url: "../graph/node_graph_codegen.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&portable-types=1&specializations=1&outline-optional=1&type-identity=2&language-type-adapter=7&wired-generic-types=1&composite-generic-wires=2&wire-point-refresh=1&generic-type-guidance=1",
+          url: "../graph/node_graph_codegen.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&portable-types=1&specializations=1&outline-optional=1&type-identity=2&language-type-adapter=7&wired-generic-types=1&composite-generic-wires=2&wire-point-refresh=1&generic-type-guidance=1&roslyn-token-edit=1",
           ready: () =>
             window.RMLTypedNodeGraphGenerator?.moduleId ===
               SCRIPT_LOADER_MODULE_ID &&
@@ -275,7 +275,7 @@
               SCRIPT_LOADER_MODULE_ID
         }),
         Object.freeze({
-          url: "../graph/node_graph_custom_csharp.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&worker-null-fallback=3&portable-types=1&specializations=1&i18n-rev=2&factory=43&wired-generic-types=1&dynamic-type-publication=2&composite-generic-wires=2&wire-point-refresh=1&generic-type-guidance=1",
+          url: "../graph/node_graph_custom_csharp.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&worker-null-fallback=3&portable-types=1&specializations=1&i18n-rev=2&factory=43&wired-generic-types=1&dynamic-type-publication=2&composite-generic-wires=2&wire-point-refresh=1&generic-type-guidance=1&roslyn-inspector=1&roslyn-syntax-kind=1&roslyn-token-edit=1&syntax-value=1",
           ready: () =>
             window.RMLNodeGraphCustomCSharpModuleId ===
               SCRIPT_LOADER_MODULE_ID
@@ -284,7 +284,7 @@
           url: "../graph/node_graph_guided.js?v=1-physical-modules-v748"
         }),
         Object.freeze({
-          url: "../graph/node_graph_view.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&status-readiness=5&schema=4&type-migration=1&portable-types=1&specializations=1&readiness-rev=4&i18n-rev=2&outline-optional=1&wired-generic-types=1&type-suggestions=2&type-suggestion-toggle=1&generic-type-metadata=1&dynamic-type-publication=2&composite-generic-wires=2&wire-point-refresh=1&generic-type-guidance=1",
+          url: "../graph/node_graph_view.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&status-readiness=5&schema=4&type-migration=1&portable-types=1&specializations=1&readiness-rev=4&i18n-rev=2&outline-optional=1&wired-generic-types=1&type-suggestions=2&type-suggestion-toggle=1&generic-type-metadata=1&dynamic-type-publication=2&composite-generic-wires=2&wire-point-refresh=1&generic-type-guidance=1&roslyn-syntax-kind=1&roslyn-token-edit=1&syntax-value=1",
           ready: () =>
             window.RMLNodeGraphViewModuleId ===
               SCRIPT_LOADER_MODULE_ID

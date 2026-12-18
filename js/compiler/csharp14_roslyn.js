@@ -37,6 +37,7 @@
   };
 
   let requestSequence = 0;
+  let syntaxKindsPromise = null;
   const pending = new Map();
 
   function describeError(error, fallback) {
@@ -289,11 +290,26 @@
     ]);
   }
 
-  function getSyntaxKinds() {
-    return invoke(
-      channels.validator,
-      "getSyntaxKinds"
-    );
+  async function getSyntaxKinds() {
+    if (!syntaxKindsPromise) {
+      syntaxKindsPromise = invoke(
+        channels.validator,
+        "getSyntaxKinds"
+      ).then(kinds => {
+        if (
+          !Array.isArray(kinds) ||
+          kinds.length === 0 ||
+          kinds.some(kind => typeof kind !== "string")
+        ) {
+          throw new TypeError("The Roslyn SyntaxKind catalog returned invalid names.");
+        }
+        return Object.freeze([...kinds]);
+      }).catch(error => {
+        syntaxKindsPromise = null;
+        throw error;
+      });
+    }
+    return [...await syntaxKindsPromise];
   }
 
   function configureReferences(

@@ -786,7 +786,7 @@ async function ensureRuntime(
       "../catalog/universal_performance_nodes.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&i18n-rev=1"
     );
     importScripts(
-      "../compiler/visual_csharp.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&i18n-rev=2"
+      "../compiler/visual_csharp.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&i18n-rev=2&roslyn-inspector=1&roslyn-syntax-kind=1&roslyn-token-edit=1&syntax-value=1"
     );
     importScripts(
       "../catalog/api_nodes.js?v=1.25.04-export-folder-events&factory=49&schema=4&portable-types=1&specializations=2&inherited-demand=1&i18n-rev=1&stable-contract-index=1&integrity-certificate=1&wired-generic-types=1&dynamic-type-publication=2&generic-type-guidance=1"
@@ -814,7 +814,7 @@ async function ensureRuntime(
     }
 
     importScripts(
-      "../graph/node_graph_codegen.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&portable-types=1&specializations=1&outline-optional=1&type-identity=2&language-type-adapter=7&wired-generic-types=1&composite-generic-wires=2&wire-point-refresh=1&generic-type-guidance=1"
+      "../graph/node_graph_codegen.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&portable-types=1&specializations=1&outline-optional=1&type-identity=2&language-type-adapter=7&wired-generic-types=1&composite-generic-wires=2&wire-point-refresh=1&generic-type-guidance=1&roslyn-token-edit=1"
     );
 
     if (

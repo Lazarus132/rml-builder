@@ -702,7 +702,7 @@
     information: "../../styles/features/styles.information.css?v=1.10-shortcut-key-groups",
     project: "../../styles/features/styles.project.css?v=4-max-graph-performance-v755",
     export: "../../styles/features/styles.export.css?v=2-max-graph-performance-v755",
-    "runtime-graph": "../../styles/features/styles.runtime-graph.css?v=1.25.00-canonical-type-reconciliation-startup-recovery&generic-type-guidance=1"
+    "runtime-graph": "../../styles/features/styles.runtime-graph.css?v=1.25.00-canonical-type-reconciliation-startup-recovery&generic-type-guidance=1&roslyn-syntax-kind=1&roslyn-token-edit=1&syntax-value=1"
   });
   const bundleOrder = Object.freeze([
     "preview",

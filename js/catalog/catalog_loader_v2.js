@@ -18,7 +18,7 @@
     "universal_performance_nodes.js?v=1.24.84-export-snapshot-hook-projection-readable-types-no-fixed-resonite-no-auto&i18n-rev=1"
   );
   const visualCSharpUrl = moduleUrl(
-    "../compiler/visual_csharp.js?v=1.24.40-scanner-v2-only&i18n-rev=2"
+    "../compiler/visual_csharp.js?v=1.24.40-scanner-v2-only&i18n-rev=2&roslyn-inspector=1&roslyn-syntax-kind=1&roslyn-token-edit=1&syntax-value=1"
   );
   const apiNodesUrl = moduleUrl(
     "api_nodes.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&target-owner=8&factory=43&inherited-demand=1&type-authority=1&i18n-rev=1&wired-generic-types=1&dynamic-type-publication=2&generic-type-guidance=1"

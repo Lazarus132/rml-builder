@@ -2685,7 +2685,7 @@ function captureCustomCSharpEditorView(
       existing.sourceEditedInInspector === true
         ? null
         : window.RMLVisualCSharp?.renderCustomCSharpGraph?.(captured);
-    if (rendered && typeof rendered.source === "string") {
+    if (rendered?.ok === true && typeof rendered.source === "string") {
       captured.sourceEditedInInspector = false;
       captured.sourceHash =
         window.RMLVisualCSharp?.sourceHash?.(

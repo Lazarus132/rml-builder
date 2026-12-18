@@ -9,6 +9,7 @@ let customCSharpLiveDiagnosticRunning = null;
 let customCSharpEditorPersistenceDirty = false;
 const customCSharpDetachedEditors = new Map();
 const customCSharpEditorDraftValues = new Map();
+const customCSharpRoslynTokenEdits = new Map();
 
 let customCSharpInlineEditorKey = "";
 let customCSharpActiveEditorKey = "";
@@ -1332,6 +1333,10 @@ function closeCustomCSharpFileGraph({
     if (!customCSharpEditor || !graph) return false;
     const closingEditor =
       customCSharpEditor;
+    if (commit && [...customCSharpRoslynTokenEdits.values()].some(job => job.editor === closingEditor)) {
+      showGraphMessage(window.RMLI18n.t("visual_csharp.token.wait_before_closing"), "warning");
+      return false;
+    }
     closeEmbeddedEditorForGraphReplacement();
     if (
       typeof flushActiveGraphDocumentPersistenceBeforeTransition ===
@@ -1597,6 +1602,13 @@ function commitCustomCSharpDiagnostics(
       customCSharpDiagnostics.set(id, grouped);
     } else {
       customCSharpDiagnostics.delete(id);
+    }
+    const tokenStatus = dom.inspectorContent?.querySelector(
+      `[data-rml-validated-token-status="${CSS.escape(id)}"]`
+    );
+    if (tokenStatus) {
+      tokenStatus.textContent = grouped.Builder[0] || "";
+      tokenStatus.hidden = !tokenStatus.textContent;
     }
     const appended = output.map(entry => appendCustomCSharpDebugOutput(
       id, entry.message, { ...entry, notify: false }
@@ -2428,7 +2440,7 @@ function buildCustomCSharpFragmentInWorker(nodeId, source, parseResult, options)
     }
     const worker = new Worker(
       new URL(
-        "js/workers/graph_codegen_worker.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&outline-optional=1&factory=43&wired-generic-types=1&dynamic-type-publication=2&composite-generic-wires=2&wire-point-refresh=1&generic-type-guidance=1",
+        "js/workers/graph_codegen_worker.js?v=1.25.00-canonical-type-reconciliation-startup-recovery&outline-optional=1&factory=43&wired-generic-types=1&dynamic-type-publication=2&composite-generic-wires=2&wire-point-refresh=1&generic-type-guidance=1&roslyn-inspector=1&roslyn-syntax-kind=1&roslyn-token-edit=1&syntax-value=1",
         document.baseURI
       ),
       { name: "rml-custom-csharp-builder" }
@@ -5050,8 +5062,10 @@ function customCSharpEditorCurrentValue(
       );
     }
     const node = customCSharpEditorNode(nodeId);
+    const specification = node && nodeDefinition(node)?.parameters?.find(entry => entry.key === parameterKey);
     return String(
-      node?.parameters?.[parameterKey] ??
+      specification?.readEditorValue?.(node) ??
+        node?.parameters?.[parameterKey] ??
         fallback ??
         ""
     );
@@ -5317,6 +5331,107 @@ function reconcileCustomCSharpRuntimeValuePorts(
     return true;
   }
 
+function roslynTokenEditStatus(nodeId) {
+    const job = customCSharpRoslynTokenEdits.get(String(nodeId));
+    if (job && job.editor === customCSharpEditor) {
+      return window.RMLI18n.t("visual_csharp.token.pending");
+    }
+    return customCSharpDiagnostics.get(String(nodeId))?.Roslyn?.[0] || "";
+}
+
+function refreshRoslynTokenEditStatus(nodeId) {
+    const status = dom.inspectorContent?.querySelector(
+      `[data-rml-roslyn-token-status="${CSS.escape(String(nodeId))}"]`
+    );
+    if (!status) return;
+    status.textContent = roslynTokenEditStatus(nodeId);
+    status.hidden = !status.textContent;
+}
+
+function queueRoslynTokenEdit(nodeId, specification, next, node) {
+    const id = String(nodeId);
+    const editor = customCSharpEditor;
+    if (!editor || !graph.nodes.includes(node)) return false;
+    const currentJob = customCSharpRoslynTokenEdits.get(id);
+    if (currentJob?.editor === editor && currentJob.node === node) {
+      currentJob.text = next;
+      return false;
+    }
+    const visual = window.RMLVisualCSharp;
+    const parameters = node.parameters;
+    if (typeof visual?.sourceHash === "function" &&
+        parameters.value === next && parameters.signature === visual.sourceHash(
+      `token\0${parameters.syntaxKind}\0${next}`
+    )) {
+      setCustomCSharpDiagnostics(id, [], { source: "Roslyn" });
+      refreshRoslynTokenEditStatus(id);
+      return true;
+    }
+    const job = { editor, node, text: next, epoch: builderProjectEpoch };
+    customCSharpRoslynTokenEdits.set(id, job);
+    refreshRoslynTokenEditStatus(id);
+    const isCurrent = () =>
+      customCSharpRoslynTokenEdits.get(id) === job &&
+      builderProjectEpoch === job.epoch &&
+      customCSharpEditor === job.editor &&
+      graph.nodes.includes(job.node);
+    window.RMLScheduleTask(async () => {
+      try {
+        while (isCurrent()) {
+          const text = job.text;
+          const revision = graphContentMutationSequence;
+          const nodes = graph.nodes;
+          const connections = graph.connections;
+          const outputNodeId = nodes.find(candidate => candidate.operatorId === "csharp.customFileOutput")?.id;
+          let result;
+          try {
+            result = await visual.validateRoslynTokenEdit(
+              { nodes, connections, outputNodeId },
+              id,
+              text,
+              source => window.RMLCSharp14Roslyn.parse(source)
+            );
+          } catch {
+            result = { ok: false, reason: "unavailable" };
+          }
+          if (!isCurrent()) return;
+          if (job.text !== text || graphContentMutationSequence !== revision ||
+              graph.nodes !== nodes || graph.connections !== connections) {
+            continue;
+          }
+          if (result?.ok !== true) {
+            const reason = result?.reason || "unavailable";
+            setCustomCSharpDiagnostics(id, [
+              window.RMLI18n.t(`visual_csharp.token.${reason}`)
+            ], { source: "Roslyn" });
+            return;
+          }
+          setCustomCSharpDiagnostics(id, [], { source: "Roslyn" });
+          const updates = result.parameterUpdates;
+          const before = node.parameters;
+          const tokenLabel = value => String(value).replace(/\s+/gu, " ").slice(0, 64);
+          const automaticLabel = node.label &&
+            (node.label === tokenLabel(before.value) ||
+             node.label === tokenLabel(`${before.syntaxKind} ${before.value}`));
+          if (automaticLabel) {
+            node.label = tokenLabel(updates.value);
+          }
+          applyCustomCSharpEditorParameterUpdates(id, specification, text, customCSharpEditorNodeLocations(id), updates);
+          if (automaticLabel) {
+            renderGraphMutationDelta({ nodeIds: [id], nodeContentIds: [id] });
+          }
+          return;
+        }
+      } finally {
+        if (customCSharpRoslynTokenEdits.get(id) === job) {
+          customCSharpRoslynTokenEdits.delete(id);
+          refreshRoslynTokenEditStatus(id);
+        }
+      }
+    });
+    return false;
+}
+
 function commitCustomCSharpEditorValue(
     nodeId,
     specification,
@@ -5337,8 +5452,15 @@ function commitCustomCSharpEditorValue(
       location => location.node
     );
     if (nodes.length === 0) return false;
-    if (!validateUnchanged && nodes.every(candidate =>
-      String(candidate.parameters?.[parameterKey] ?? "") === next)) {
+    if (specification?.roslynTokenText === true) {
+      const token = graph.nodes.find(candidate => candidate.id === nodeId && candidate.operatorId === "csharp.roslynToken");
+      return token ? queueRoslynTokenEdit(nodeId, specification, next, token) : false;
+    }
+    if ((!validateUnchanged || specification?.validatedTokenEditor === true) && nodes.every(candidate =>
+      String(specification?.readEditorValue?.(candidate) ?? candidate.parameters?.[parameterKey] ?? "") === next)) {
+      if (specification?.validatedTokenEditor === true) {
+        setCustomCSharpDiagnostics(nodeId, [], { source: "Builder" });
+      }
       synchronizeCustomCSharpInspectorValue(nodeId, parameterKey, next);
       return true;
     }
@@ -5393,6 +5515,13 @@ function commitCustomCSharpEditorValue(
       [parameterKey]: next,
       ...validationUpdates
     };
+    return applyCustomCSharpEditorParameterUpdates(nodeId, specification, next, locations, parameterUpdates);
+  }
+
+function applyCustomCSharpEditorParameterUpdates(nodeId, specification, next, locations, parameterUpdates) {
+    const parameterKey = String(specification?.key || "code");
+    const nodes = locations.map(location => location.node);
+    if (nodes.length === 0) return false;
     const previousDefinition =
       nodeDefinition(nodes[0]);
     const genericStructuralEditor =
@@ -5424,7 +5553,7 @@ function commitCustomCSharpEditorValue(
       synchronizeCustomCSharpInspectorValue(
         nodeId,
         parameterKey,
-        parameterUpdates[parameterKey]
+        specification?.readEditorValue?.(nodes[0]) ?? parameterUpdates[parameterKey]
       );
       return true;
     }
@@ -5526,7 +5655,7 @@ function commitCustomCSharpEditorValue(
     synchronizeCustomCSharpInspectorValue(
       node.id,
       parameterKey,
-      parameterUpdates[parameterKey]
+      specification?.readEditorValue?.(node) ?? parameterUpdates[parameterKey]
     );
     scheduleCustomCSharpLiveDiagnostics(
       node,
@@ -6260,7 +6389,7 @@ function prepareCustomCSharpEditorHost(
       hostWindow.document.createElement("link");
     stylesheet.rel = "stylesheet";
     stylesheet.href = new URL(
-      "styles/features/styles.runtime-graph.css?v=1.25.00-canonical-type-reconciliation-startup-recovery&generic-type-guidance=1",
+      "styles/features/styles.runtime-graph.css?v=1.25.00-canonical-type-reconciliation-startup-recovery&generic-type-guidance=1&roslyn-syntax-kind=1&roslyn-token-edit=1&syntax-value=1",
       window.location.href
     ).href;
     hostWindow.document.head.appendChild(

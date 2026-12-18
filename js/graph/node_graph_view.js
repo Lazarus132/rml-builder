@@ -44629,6 +44629,67 @@ function graphTypeListControl(
     return editor;
   }
 
+function appendWhitespaceValueControl(card, node, specification) {
+    const key = "visual_csharp.whitespace.";
+    const label = document.createElement("label");
+    label.textContent = specification.label;
+    const input = document.createElement("textarea");
+    input.className = "rml-graph-code-input";
+    input.rows = 3;
+    input.value = specification.readEditorValue(node);
+    input.spellcheck = false;
+    input.autocomplete = "off";
+    label.appendChild(input);
+
+    const field = document.createElement("div");
+    field.className = "rml-graph-whitespace-value";
+    const actions = document.createElement("div");
+    actions.className = "rml-graph-whitespace-actions";
+    const status = document.createElement("small");
+    status.setAttribute("role", "status");
+    const preview = document.createElement("code");
+    preview.setAttribute("aria-hidden", "true");
+    const marks = { " ": "·", "\t": "⇥", "\n": "↵" };
+
+    const update = commit => {
+      const validation = specification.validateEditorValue(input.value);
+      input.setAttribute("aria-invalid", String(!validation.ok));
+      if (!validation.ok) {
+        status.textContent = validation.error;
+        preview.textContent = "";
+        return;
+      }
+      const value = validation.parameterUpdates.value;
+      const count = value.length;
+      status.textContent = count === 0
+        ? window.RMLI18n.t(key + "empty")
+        : window.RMLI18n.format(key + (count === 1 ? "count.one" : "count.other"), { count });
+      preview.textContent = Array.from(value.slice(0, 32), character => marks[character] || "␣").join("") +
+        (count > 32 ? "…" : "");
+      if (commit && value !== specification.readEditorValue(node)) {
+        commitCustomCSharpEditorValue(node.id, specification, value);
+      }
+    };
+
+    for (const [name, character] of [["space", " "], ["tab", "\t"], ["newline", "\n"]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button secondary";
+      button.textContent = marks[character] + " " + window.RMLI18n.t(key + name);
+      button.addEventListener("click", event => {
+        input.setRangeText(character, input.selectionStart, input.selectionEnd, "end");
+        update(true);
+        if (event.detail > 0) input.focus();
+      });
+      actions.appendChild(button);
+    }
+
+    input.addEventListener("input", () => update(true));
+    field.append(label, actions, preview, status);
+    card.appendChild(field);
+    update(false);
+  }
+
 function appendParameterControl(
     card,
     node,
@@ -44785,6 +44846,10 @@ function appendParameterControl(
 
     for (const specification of specifications) {
       if (specification.inspectorHidden === true) {
+        continue;
+      }
+      if (specification.whitespaceEditor === true) {
+        appendWhitespaceValueControl(card, node, specification);
         continue;
       }
       const genericBinding = definition.apiGenericBindingParameters?.find(
@@ -45219,7 +45284,8 @@ function appendParameterControl(
             specification.key,
             control.value
           );
-        if (customCSharpCodeControl) {
+        if (customCSharpCodeControl && specification.roslynTokenText !== true &&
+            typeof specification.readEditorValue !== "function") {
           node.parameters[
             specification.key
           ] = editorBoundValue;
@@ -45612,6 +45678,22 @@ function appendParameterControl(
         help.textContent =
           specification.help;
         label.appendChild(help);
+      }
+      if (specification.roslynTokenText === true) {
+        const status = document.createElement("small");
+        status.dataset.rmlRoslynTokenStatus = String(node.id);
+        status.setAttribute("role", "status");
+        status.textContent = roslynTokenEditStatus(node.id);
+        status.hidden = !status.textContent;
+        label.appendChild(status);
+      }
+      if (specification.validatedTokenEditor === true) {
+        const status = document.createElement("small");
+        status.dataset.rmlValidatedTokenStatus = String(node.id);
+        status.setAttribute("role", "status");
+        status.textContent = customCSharpDiagnostics.get(String(node.id))?.Builder?.[0] || "";
+        status.hidden = !status.textContent;
+        label.appendChild(status);
       }
 
       if (specification.editorOnly !== true) {
@@ -50985,7 +51067,7 @@ function graphShortcutHasTextOwner(event) {
     const path = typeof event.composedPath === "function" ? event.composedPath() : [event.target];
     const ownsInput = element => element instanceof Element && (
       element.matches("input, textarea, select, iframe") || element.isContentEditable ||
-      element.closest('[role="dialog"], [role="textbox"], .rml-custom-csharp-editor-overlay')
+      element.closest('[role="dialog"], [role="textbox"], .rml-custom-csharp-editor-overlay, .rml-graph-whitespace-value')
     );
     return ownsInput(document.activeElement) || path.some(ownsInput) ||
       Boolean(document.querySelector("dialog[open]")) ||

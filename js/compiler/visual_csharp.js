@@ -1027,34 +1027,163 @@ internal static class EarlyHarmonyPatches
     }
   });
 
+  function csharpTriviaValue(node) {
+    const count = Math.max(1, Math.min(32, Number(parameter(node, "count", 1)) || 1));
+    switch (parameter(node, "kind", "space")) {
+      case "newline": return "\n".repeat(count);
+      case "blankLine": return "\n".repeat(count + 1);
+      case "indent": return "    ".repeat(count);
+      case "tab": return "\t".repeat(count);
+      case "exact": return normalize(parameter(node, "value", ""));
+      default: return " ".repeat(count);
+    }
+  }
+
   registerSyntaxNode("csharp.trivia", {
     title: window.RMLI18n.t("ui.auto.e263df26d757"),
     group: GROUPS.syntax,
     symbol: "WS",
     parameters: [
-      select("kind", window.RMLI18n.t("ui.auto.c70e585618c8"), ["space", "newline", "blankLine", "indent", "tab", "exact"], "space"),
-      number("count", window.RMLI18n.t("ui.auto.cd6db24e1acf"), 1),
-      text("value", window.RMLI18n.t("ui.auto.8b1c198742b9"), " ", window.RMLI18n.t("ui.literal.b2f280306724"))
+      {
+        ...select("kind", window.RMLI18n.t("ui.auto.c70e585618c8"), ["space", "newline", "blankLine", "indent", "tab", "exact"], "space"),
+        inspectorHidden: true
+      },
+      number("count", window.RMLI18n.t("ui.auto.cd6db24e1acf"), 1, "", { inspectorHidden: true }),
+      text("value", window.RMLI18n.t("ui.auto.3b53ce63a0cc"), " ", "", {
+        whitespaceEditor: true,
+        readEditorValue: csharpTriviaValue,
+        validateEditorValue(value) {
+          const normalized = normalize(value);
+          if (!/^\s*$/.test(normalized)) {
+            return {
+              ok: false,
+              error: visualCSharpUiText(
+                "visual_csharp.whitespace.invalid",
+                "Enter only whitespace."
+              )
+            };
+          }
+          return {
+            ok: true,
+            parameterUpdates: { kind: "exact", value: normalized }
+          };
+        }
+      })
     ],
     syntaxRender(ctx) {
-      const count = Math.max(1, Math.min(32, Number(parameter(ctx.node, "count", 1)) || 1));
-      switch (parameter(ctx.node, "kind", "space")) {
-        case "newline": return "\n".repeat(count);
-        case "blankLine": return "\n".repeat(count + 1);
-        case "indent": return "    ".repeat(count);
-        case "tab": return "\t".repeat(count);
-        case "exact": {
-          const value = normalize(parameter(ctx.node, "value", ""));
-          if (!/^\s*$/.test(value)) {
-            ctx.diagnostic(`${ctx.title}: Exact whitespace contains a non-whitespace character.`);
-            return "";
-          }
-          return value;
-        }
-        default: return " ".repeat(count);
+      const value = csharpTriviaValue(ctx.node);
+      if (!/^\s*$/.test(value)) {
+        ctx.diagnostic(`${ctx.title}: Exact whitespace contains a non-whitespace character.`);
+        return "";
       }
+      return value;
     }
   });
+
+  function renderValidatedCSharpToken(ctx) {
+    const kind = parameter(ctx.node, "kind", "identifier");
+    const value = normalize(parameter(ctx.node, "value", ""));
+    switch (kind) {
+      case "identifier": return requireIdentifier(ctx, value);
+      case "keyword": {
+        const candidate = value.trim();
+        if (!KEYWORDS.has(candidate)) {
+          ctx.diagnostic(`${ctx.title}: '${candidate}' is not a recognized C# keyword.`);
+          return "__invalid_keyword";
+        }
+        if (["unsafe", "fixed", "stackalloc"].includes(candidate)) ctx.requireUnsafe();
+        return candidate;
+      }
+      case "punctuation": {
+        const candidate = value.trim();
+        if (!PUNCTUATORS.has(candidate)) {
+          ctx.diagnostic(`${ctx.title}: '${candidate}' is not a recognized C# punctuator/operator.`);
+          return ";";
+        }
+        if (["*", "&", "->"].includes(candidate)) ctx.requireUnsafe();
+        return candidate;
+      }
+      case "string": return `"${escapeString(value)}"`;
+      case "char": return `'${escapeChar(value)}'`;
+      case "number": {
+        const candidate = value.trim();
+        if (!NUMBER_LITERAL.test(candidate)) {
+          ctx.diagnostic(`${ctx.title}: '${candidate}' is not a valid C# numeric literal.`);
+          return "0";
+        }
+        return candidate;
+      }
+      case "lineComment": return `//${value.replace(/[\r\n]/g, " ")}`;
+      case "blockComment": return `/*${value.replace(/\*\//g, "* /")}*/`;
+      case "stringLexeme": {
+        const candidate = value;
+        if (!isCompleteCSharpStringLexeme(candidate)) {
+          ctx.diagnostic(`${ctx.title}: the supplied exact string is not one complete C# string literal.`);
+          return "\"\"";
+        }
+        return candidate;
+      }
+      case "charLexeme": {
+        const candidate = value;
+        if (!isCompleteCSharpCharLexeme(candidate)) {
+          ctx.diagnostic(`${ctx.title}: the supplied exact character is not one complete C# character literal.`);
+          return "'\\0'";
+        }
+        return candidate;
+      }
+      case "directive": {
+        const candidate = value.trim();
+        if (!/^(?:#[A-Za-z]+(?:[ \t]+[^\r\n]*)?|#![^\r\n]*|#:[^\r\n]*)$/.test(candidate)) {
+          ctx.diagnostic(`${ctx.title}: directive must be one valid C# 14 directive line beginning with '#', '#!' or '#:'.`);
+          return "#error Invalid_directive";
+        }
+        return candidate;
+      }
+      default:
+        ctx.diagnostic(`${ctx.title}: unknown token kind '${kind}'.`);
+        return "";
+    }
+  }
+
+  function readCSharpTokenEditorValue(node) {
+    let invalid = false;
+    const rendered = renderValidatedCSharpToken({
+      node,
+      diagnostic() { invalid = true; },
+      requireUnsafe() {}
+    });
+    return invalid ? normalize(parameter(node, "value", "")) : rendered;
+  }
+
+  function validateCSharpTokenEditorValue(value) {
+    const text = normalize(value);
+    const invalid = () => ({
+      ok: false,
+      error: visualCSharpUiText(
+        "visual_csharp.validated_token.invalid",
+        "Invalid C# token or unsupported format."
+      )
+    });
+    if (PUNCTUATORS.has(text)) {
+      return { ok: true, parameterUpdates: { kind: "punctuation", value: text } };
+    }
+
+    const lexical = lexVisualCSharp(text);
+    const [item] = lexical.items;
+    if (lexical.diagnostics.length || lexical.items.length !== 1 ||
+        item.operatorId !== "csharp.token") {
+      return invalid();
+    }
+    let diagnostic = false;
+    const rendered = renderValidatedCSharpToken({
+      node: { parameters: item.parameters },
+      diagnostic() { diagnostic = true; },
+      requireUnsafe() {}
+    });
+    return !diagnostic && rendered === text
+      ? { ok: true, parameterUpdates: item.parameters }
+      : invalid();
+  }
 
   registerSyntaxNode("csharp.token", {
     title: window.RMLI18n.t("ui.auto.bf77c3f45730"),
@@ -1062,74 +1191,36 @@ internal static class EarlyHarmonyPatches
     symbol: "TOK",
     description: window.RMLI18n.t("ui.auto.f1f022d08c57"),
     parameters: [
-      select("kind", window.RMLI18n.t("ui.auto.8f379c0ef82f"), ["identifier", "keyword", "punctuation", "string", "char", "number", "lineComment", "blockComment", "directive", "stringLexeme", "charLexeme"], "identifier"),
-      code("value", window.RMLI18n.t("ui.auto.3b53ce63a0cc"), "value", window.RMLI18n.t("ui.literal.4f4cf9bceb8c"), 3)
-    ],
-    syntaxRender(ctx) {
-      const kind = parameter(ctx.node, "kind", "identifier");
-      const value = normalize(parameter(ctx.node, "value", ""));
-      switch (kind) {
-        case "identifier": return requireIdentifier(ctx, value);
-        case "keyword": {
-          const candidate = value.trim();
-          if (!KEYWORDS.has(candidate)) {
-            ctx.diagnostic(`${ctx.title}: '${candidate}' is not a recognized C# keyword.`);
-            return "__invalid_keyword";
-          }
-          if (["unsafe", "fixed", "stackalloc"].includes(candidate)) ctx.requireUnsafe();
-          return candidate;
-        }
-        case "punctuation": {
-          const candidate = value.trim();
-          if (!PUNCTUATORS.has(candidate)) {
-            ctx.diagnostic(`${ctx.title}: '${candidate}' is not a recognized C# punctuator/operator.`);
-            return ";";
-          }
-          if (["*", "&", "->"].includes(candidate)) ctx.requireUnsafe();
-          return candidate;
-        }
-        case "string": return `"${escapeString(value)}"`;
-        case "char": return `'${escapeChar(value)}'`;
-        case "number": {
-          const candidate = value.trim();
-          if (!NUMBER_LITERAL.test(candidate)) {
-            ctx.diagnostic(`${ctx.title}: '${candidate}' is not a valid C# numeric literal.`);
-            return "0";
-          }
-          return candidate;
-        }
-        case "lineComment": return `//${value.replace(/[\r\n]/g, " ")}`;
-        case "blockComment": return `/*${value.replace(/\*\//g, "* /")}*/`;
-        case "stringLexeme": {
-          const candidate = value;
-          if (!isCompleteCSharpStringLexeme(candidate)) {
-            ctx.diagnostic(`${ctx.title}: the supplied exact string is not one complete C# string literal.`);
-            return "\"\"";
-          }
-          return candidate;
-        }
-        case "charLexeme": {
-          const candidate = value;
-          if (!isCompleteCSharpCharLexeme(candidate)) {
-            ctx.diagnostic(`${ctx.title}: the supplied exact character is not one complete C# character literal.`);
-            return "'\\0'";
-          }
-          return candidate;
-        }
-        case "directive": {
-          const candidate = value.trim();
-          if (!/^(?:#[A-Za-z]+(?:[ \t]+[^\r\n]*)?|#![^\r\n]*|#:[^\r\n]*)$/.test(candidate)) {
-            ctx.diagnostic(`${ctx.title}: directive must be one valid C# 14 directive line beginning with '#', '#!' or '#:'.`);
-            return "#error Invalid_directive";
-          }
-          return candidate;
-        }
-        default:
-          ctx.diagnostic(`${ctx.title}: unknown token kind '${kind}'.`);
-          return "";
+      {
+        ...select("kind", window.RMLI18n.t("ui.auto.8f379c0ef82f"), ["identifier", "keyword", "punctuation", "string", "char", "number", "lineComment", "blockComment", "directive", "stringLexeme", "charLexeme"], "identifier"),
+        inspectorHidden: true
+      },
+      {
+        ...code(
+          "value",
+          window.RMLI18n.t("ui.auto.3b53ce63a0cc"),
+          "value",
+          visualCSharpUiText(
+            "visual_csharp.validated_token.help",
+            "Enter one complete C# token, including quotes for strings or characters."
+          ),
+          3
+        ),
+        validatedTokenEditor: true,
+        readEditorValue: readCSharpTokenEditorValue,
+        validateEditorValue: validateCSharpTokenEditorValue
       }
-    }
+    ],
+    syntaxRender: renderValidatedCSharpToken
   });
+
+  const roslynSyntaxKind = defaultKind => text(
+    "syntaxKind",
+    window.RMLI18n.t("ui.auto.981cd458bd81"),
+    defaultKind,
+    "",
+    { inspectorHidden: true }
+  );
 
   registerSyntaxNode("csharp.roslynNode", {
     title: window.RMLI18n.t("ui.auto.65e0f236deca"),
@@ -1137,7 +1228,7 @@ internal static class EarlyHarmonyPatches
     symbol: "AST",
     description: window.RMLI18n.t("ui.auto.a19b3657738f"),
     parameters: [
-      text("syntaxKind", window.RMLI18n.t("ui.auto.981cd458bd81"), "CompilationUnit"),
+      roslynSyntaxKind("CompilationUnit"),
       text("languageVersion", window.RMLI18n.t("ui.auto.33f53ec08c73"), "14.0"),
       number("variadicInputCount", window.RMLI18n.t("ui.auto.953429054f6e"), 2)
     ],
@@ -1166,15 +1257,27 @@ internal static class EarlyHarmonyPatches
     symbol: "RTOK",
     description: window.RMLI18n.t("ui.auto.6b3573ce18a9"),
     parameters: [
-      text("syntaxKind", window.RMLI18n.t("ui.auto.981cd458bd81"), "IdentifierToken"),
-      code("value", window.RMLI18n.t("ui.auto.d1c749eb2191"), "value", window.RMLI18n.t("ui.literal.4aafdbde336c"), 2),
-      text("signature", window.RMLI18n.t("ui.auto.5a0de1ffd785"), "")
+      roslynSyntaxKind("IdentifierToken"),
+      {
+        ...code(
+          "value",
+          window.RMLI18n.t("ui.auto.3b53ce63a0cc"),
+          "value",
+          visualCSharpUiText(
+            "visual_csharp.token.help",
+            "Enter one C# token. Roslyn detects its kind automatically."
+          ),
+          3
+        ),
+        roslynTokenText: true
+      },
+      text("signature", window.RMLI18n.t("ui.auto.5a0de1ffd785"), roslynTokenSignature("IdentifierToken", "value"), "", { inspectorHidden: true })
     ],
     syntaxRender(ctx) {
       const kind = String(parameter(ctx.node, "syntaxKind", ""));
       const value = String(parameter(ctx.node, "value", ""));
       const signature = String(parameter(ctx.node, "signature", ""));
-      if (signature !== stableHash(`token\0${kind}\0${value}`)) {
+      if (signature !== roslynTokenSignature(kind, value)) {
         ctx.diagnostic(`${ctx.title}: token text or SyntaxKind changed after Roslyn validation. Reimport or revalidate the C# 14 source.`);
         return "";
       }
@@ -1188,9 +1291,9 @@ internal static class EarlyHarmonyPatches
     symbol: "RTRIV",
     description: window.RMLI18n.t("ui.auto.dfdbaa883ba0"),
     parameters: [
-      text("syntaxKind", window.RMLI18n.t("ui.auto.981cd458bd81"), "WhitespaceTrivia"),
+      roslynSyntaxKind("WhitespaceTrivia"),
       code("value", window.RMLI18n.t("ui.auto.78b83ec3dbb6"), " ", window.RMLI18n.t("ui.literal.f39545a7ae1c"), 2),
-      text("signature", window.RMLI18n.t("ui.auto.5a0de1ffd785"), "")
+      text("signature", window.RMLI18n.t("ui.auto.5a0de1ffd785"), "", "", { inspectorHidden: true })
     ],
     syntaxRender(ctx) {
       const kind = String(parameter(ctx.node, "syntaxKind", ""));
@@ -1287,7 +1390,7 @@ internal static class EarlyHarmonyPatches
       code("exactSource", window.RMLI18n.t("ui.auto.9a90b3a5463e"), "", window.RMLI18n.t("ui.literal.22d95c601c23"), 3),
       code("leadingTrivia", window.RMLI18n.t("ui.auto.767ee0507ead"), "", window.RMLI18n.t("ui.literal.fb9c20887a19"), 2),
       code("trailingTrivia", window.RMLI18n.t("ui.auto.d9370952f50c"), "", window.RMLI18n.t("ui.literal.fb9c20887a19"), 2),
-      text("validationSignature", window.RMLI18n.t("ui.auto.bcc7e7c3ce89"), "")
+      text("validationSignature", window.RMLI18n.t("ui.auto.bcc7e7c3ce89"), "", "", { inspectorHidden: true })
     ],
     syntaxRender(ctx) {
       const exactSource = String(parameter(ctx.node, "exactSource", ""));
@@ -1783,6 +1886,157 @@ internal static class EarlyHarmonyPatches
     }
     const source = renderNode(outputConnection.fromNode);
     return { ok: diagnostics.length === 0, source, diagnostics };
+  }
+
+  function roslynTokenSignature(kind, text) {
+    return stableHash(`token\0${kind}\0${text}`);
+  }
+
+  function roslynTokenSpanKinds(root, spans, value) {
+    const kinds = new Map();
+    const stack = [root];
+    let splitOrMerged = false;
+    while (stack.length) {
+      for (const child of stack.pop()?.children || []) {
+        if (child.node) stack.push(child.node);
+        const token = child.token;
+        if (!token) continue;
+        for (const trivia of [...(token.leading || []), ...(token.trailing || [])]) {
+          if (trivia.kind !== "SkippedTokensTrivia" && spans.some(start =>
+            trivia.start < start + value.length && trivia.start + trivia.length > start
+          )) {
+            splitOrMerged = true;
+          }
+        }
+        if (token.isMissing || token.length <= 0) continue;
+        const end = token.start + token.length;
+        for (const start of spans) {
+          if (end <= start || token.start >= start + value.length) continue;
+          if (token.start === start && token.text === value &&
+              token.length === value.length && token.kind) {
+            kinds.set(start, token.kind);
+          } else {
+            splitOrMerged = true;
+          }
+        }
+      }
+    }
+    return { kinds, splitOrMerged };
+  }
+
+  function detachedRoslynTokenEnvelope(value) {
+    switch (value) {
+      case "(": return ["class C { void M", "int x) {} }"];
+      case ")": return ["class C { void M(int x", " {} }"];
+      case "{": return ["class C { void M() ", " } }"];
+      case "}": return ["class C { void M() { ", " }"];
+      case "[": return ["class C { object M()=> x", "0]; }"];
+      case "]": return ["class C { object M()=> x[0", "; }"];
+      case ",": return ["class C { void M(int x ", " int y) {} }"];
+      case ":": return ["class C { object M()=> x ? null ", " null; }"];
+      case "?": return ["class C { object M()=> x ", " null : null; }"];
+      case ";": return ["class C { object x ", " }"];
+      case "=>": return ["class C { object M() ", " null; }"];
+      case "->": return ["unsafe class C { object M(C* x)=> x", "y; }"];
+      case "!":
+      case "~":
+      case "++":
+      case "--": return ["class C { object M()=> ", " x; }"];
+      case "return":
+      case "throw": return ["class C { object M() { ", " null; } }"];
+      case "new": return ["class C { object M()=> ", " object(); }"];
+      case "void": return ["class C { ", " M() {} }"];
+      case "using": return ["", " System; class C {}"];
+      default: return PUNCTUATORS.has(value)
+        ? ["class C { object M()=> x ", " y; }"]
+        : ["class C { object M()=> ", "; }"];
+    }
+  }
+
+  async function validateRoslynTokenEdit(customGraph, nodeId, value, parse) {
+    value = normalize(value);
+    if (!value) return { ok: false, reason: "single_token" };
+    const nodes = customGraph?.nodes;
+    const target = nodes?.find(node => node.id === nodeId);
+    if (target?.operatorId !== "csharp.roslynToken" || typeof parse !== "function") {
+      return { ok: false, reason: "unavailable" };
+    }
+    const syntaxKind = parameter(target, "syntaxKind", "IdentifierToken");
+    const withText = text => ({
+      ...customGraph,
+      nodes: nodes.map(node => node === target
+        ? {
+            ...node,
+            parameters: {
+              ...node.parameters,
+              value: text,
+              syntaxKind,
+              signature: roslynTokenSignature(syntaxKind, text)
+            }
+          }
+        : node)
+    });
+    const result = (kind, source) => ({
+      ok: true,
+      parameterUpdates: {
+        value,
+        syntaxKind: kind,
+        signature: roslynTokenSignature(kind, value)
+      },
+      ...(source !== undefined ? { source } : {})
+    });
+    const parseSource = async source => {
+      const parsed = await parse(source);
+      if (parsed?.languageVersion !== "14.0" || roslynRootFullText(parsed.root) !== source) {
+        throw new Error("The Roslyn token validation was returned for a different source.");
+      }
+      return parsed;
+    };
+
+    try {
+      const draft = renderCustomCSharpGraph(withText(value));
+      let marker = "\uE000RmlRoslynToken\uE001";
+      while (value.includes(marker) || draft.source.includes(marker)) marker += "\uE001";
+      const marked = renderCustomCSharpGraph(withText(marker));
+      const pieces = marked.source.split(marker);
+      let contextualKind = "";
+      if (pieces.length > 1) {
+        if (pieces.join(value) !== draft.source) {
+          return { ok: false, reason: "context" };
+        }
+        let nextStart = 0;
+        const spans = pieces.slice(0, -1).map(piece => {
+          const start = nextStart + piece.length;
+          nextStart = start + value.length;
+          return start;
+        });
+        const parsed = await parseSource(draft.source);
+        const { kinds, splitOrMerged } = roslynTokenSpanKinds(parsed.root, spans, value);
+        const kindsFound = new Set(kinds.values());
+        if (splitOrMerged || kindsFound.size > 1) {
+          return { ok: false, reason: "context" };
+        }
+        if (kinds.size === spans.length) {
+          contextualKind = kindsFound.values().next().value;
+        }
+        if (parsed.ok === true) {
+          return contextualKind
+            ? result(contextualKind, draft.ok && marked.ok ? draft.source : undefined)
+            : { ok: false, reason: "context" };
+        }
+      }
+
+      // Check one token in a valid syntax context when the edited file is incomplete.
+      const [prefix, suffix] = detachedRoslynTokenEnvelope(value);
+      const parsed = await parseSource(prefix + value + suffix);
+      const { kinds } = roslynTokenSpanKinds(parsed.root, [prefix.length], value);
+      const detachedKind = parsed.ok === true && kinds.get(prefix.length);
+      return detachedKind
+        ? result(contextualKind || detachedKind)
+        : { ok: false, reason: "single_token" };
+    } catch {
+      return { ok: false, reason: "unavailable" };
+    }
   }
 
   registerCodegenPlugin({
@@ -2646,8 +2900,8 @@ internal static class EarlyHarmonyPatches
         ids.push(addNode("csharp.roslynToken", {
           syntaxKind: kind,
           value,
-          signature: stableHash(`token\0${kind}\0${value}`)
-        }, depth, `${kind} ${value}`));
+          signature: roslynTokenSignature(kind, value)
+        }, depth, value));
       }
       for (const trivia of token?.trailing || []) {
         const id = addTrivia(trivia, depth);
@@ -5152,6 +5406,7 @@ internal static class EarlyHarmonyPatches
     sourceHash: stableHash,
     roslynStructuralSignature,
     renderCustomCSharpGraph,
+    validateRoslynTokenEdit,
     importRoslynIntoCurrentGraph,
     formatRoslynDiagnostics
   });
